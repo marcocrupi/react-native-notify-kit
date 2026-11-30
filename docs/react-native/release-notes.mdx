@@ -3,6 +3,17 @@ title: Releases
 description: react-native-notify-kit API releases
 ---
 
+## [10.10.2] (2026-11-30)
+
+### Fixed
+
+- **iOS / triggers ([#97](https://github.com/marcocrupi/react-native-notify-kit/issues/97))**: a one-off `TimestampTrigger` preserves the absolute Unix instant specified by `timestamp` at the existing one-second scheduling precision. iOS previously built the calendar trigger from local date components without a time zone and matched those wall-clock values in the device's time zone at fire time. After travelling from UTC+3 to UTC+2, a pending notification could fire an hour late. The builder now computes and stores the components with an explicit Gregorian calendar and fixed GMT, so changes to the device's time zone, daylight saving time (DST), or calendar leave the scheduled instant fixed. Repeating triggers continue to use the existing rolling schedule, and the public APIs retain their get, cancel, and update behavior. Pending one-off triggers created before the fix keep their original floating behavior until rescheduled. (upstream: [invertase/notifee#1033](https://github.com/invertase/notifee/issues/1033))
+
+### Tests
+
+- **iOS / #97 harness and review**: 93/93 assertions passed on each of Mac Catalyst and iOS Simulator 27. Independent review returned **APPROVED WITH NOTES**, with no material findings.
+- **iOS / #97 consumer and device**: the React Native 0.88.1 consumer passed build, launch, and trigger API checks. Three one-off notifications were delivered on an iPhone 16e running iOS 27.2.1 with the app closed at delivery. The Rome control, Rome → London, and London → Athens runs each had an observed delivery offset of 0 seconds.
+
 ## [10.10.1] (2026-11-13)
 
 ### Fixed
