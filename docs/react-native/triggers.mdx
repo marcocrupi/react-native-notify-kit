@@ -131,6 +131,12 @@ const trigger: TimestampTrigger = {
 };
 ```
 
+#### One-off timestamp triggers on iOS
+
+A one-off `TimestampTrigger` on iOS uses `timestamp` as an absolute Unix time. Changes to the device's time zone, daylight saving time, or calendar leave the scheduled instant fixed at the existing one-second scheduling precision. Repeating triggers continue to use the [existing rolling schedule](#ios-behavior-change-for-repeating-timestamp-triggers).
+
+Pending one-off triggers created before the fix retain their previous time-zone-dependent behavior after an upgrade. Reschedule them to apply the fix. There is no automatic migration.
+
 ### Custom repeat intervals
 
 Timestamp triggers now support custom repeat intervals. Use `repeatFrequency` to choose the calendar unit and `repeatInterval` as a positive integer multiplier for that unit.
@@ -216,8 +222,6 @@ await notifee.createTriggerNotification(
 #### iOS behavior change for repeating timestamp triggers
 
 On iOS, repeating timestamp triggers use a bounded rolling schedule of one-shot local notifications. This replaces the previous native repeating `UNCalendarNotificationTrigger` path for repeating timestamp triggers.
-
-This behavior change applies only to repeating `TimestampTrigger` notifications on iOS. Android scheduling and one-shot timestamp triggers keep their existing paths.
 
 This is intentional: native repeating calendar triggers cannot express custom intervals such as every 2 days or every 3 months from a selected start timestamp, and they can match the next wall-clock time even when the intended start date is in the future.
 

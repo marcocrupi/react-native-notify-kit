@@ -918,12 +918,16 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       return nil;
     }
   } else {
-    // Needs to match exactly to the second. The time zone pins the components to
-    // the moment of `timestamp`: without it the trigger is "floating" and fires on
-    // the wall-clock numbers of whatever zone the device is in at fire time.
+    // Pin the one-off to an unambiguous instant, even across DST folds and
+    // changes to the device's time zone or calendar.
+    NSCalendar *calendar =
+        [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
     calendarUnit = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
                    NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond |
-                   NSCalendarUnitTimeZone;
+                   NSCalendarUnitCalendar | NSCalendarUnitTimeZone;
+    NSDateComponents *components = [calendar components:calendarUnit fromDate:date];
+    return [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:components repeats:NO];
   }
 
   NSDateComponents *components = [[NSCalendar currentCalendar] components:calendarUnit
