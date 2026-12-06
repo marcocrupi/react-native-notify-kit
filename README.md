@@ -49,8 +49,9 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 - Expo CNG / prebuild support for development builds. Expo Go is not supported.
 - iOS FCM Mode Notification Service Extension automation via config plugin.
 - Android foreground service manifest configuration via config plugin, with explicit opt-in for foreground service types.
-- With published 10.10.2, RN 0.83.10 was the earliest tested bare patch to build on both platforms in Debug. Its iOS Simulator launch failed. [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) lists the exact versions, build gates and runtime limits.
-- Development target: React Native `0.85.3`
+- Internal development baseline is React Native `0.85.3`. Maintenance prioritizes the latest stable React Native release.
+- With published NotifyKit `10.10.2`, the latest build-verified React Native version is `0.88.1`, and the build-verified Expo SDKs are 57 and 58.
+- Automated compatibility screening covers Android and iOS Debug builds. For exact versions, runtime limits and screening runs, see [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) and the [GitHub Actions workflow](https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/compatibility.yml).
 - License: `Apache-2.0`
 - Full changelog: [CHANGELOG.md](CHANGELOG.md)
 - See the [security policy](SECURITY.md) for supported versions and private vulnerability reporting.

@@ -5,7 +5,7 @@ description: React Native and Expo requirements, compatibility limits, and valid
 
 ## Support Table
 
-NotifyKit requires React Native's **New Architecture**. The tables below record exact combinations evaluated with the published package. The project screens new stable React Native releases as qualification inputs change. Compatibility depends on the consumer template, toolchain and feature in use.
+NotifyKit requires React Native's **New Architecture**. The tables below record exact combinations evaluated with the published package. Maintenance prioritizes the latest stable React Native release. Compatibility depends on the consumer template, toolchain and feature in use.
 
 | Environment                                                | Requirement or scope                                                                                                      |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -97,7 +97,18 @@ The repository's Expo development fixture uses Expo 57.0.34 and RN 0.86.3. The [
 
 ## Compatibility screening workflow
 
-The weekly workflow checks npm metadata for stable bare React Native and published NotifyKit. It runs Android and iOS Debug jobs when the package or qualification inputs change, or when it has no reusable evaluation. A qualifying previous failure or block is reported with its original outcome and run ID. Manual runs can select the latest stable RN, pin bare or Expo combinations, or force revalidation. Screening covers installation, TypeScript attribution and native build/linkage. Hosted validation of the workflow is **NOT_RUN**. [Workflow and replay instructions](https://github.com/marcocrupi/react-native-notify-kit/tree/main/scripts/compatibility)
+The workflow checks npm metadata for the latest stable React Native, its matching bare template and the latest published NotifyKit each week. Bare runs with both selectors set to `latest` report **SKIPPED** when the resolved versions, tarball URLs, integrity values and tooling fingerprint match the maintainer-approved checkpoint and screening is unforced. Changed inputs or a missing or unreadable checkpoint trigger Android and iOS Debug screening. Each run uses the committed checkpoint without reusing earlier run receipts. [GitHub Actions workflow](https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/compatibility.yml)
+
+Manual runs can use the latest stable inputs, pin a bare or Expo combination, or force screening. Pinned bare and Expo runs always request builds. Screening covers installation, TypeScript attribution, autolinking, Codegen and binary linkage. [Screening and checkpoint instructions](https://github.com/marcocrupi/react-native-notify-kit/tree/main/scripts/compatibility)
+
+### Hosted Debug validation of published 10.10.2
+
+| Consumer | Screening tooling | Android Debug | iOS Simulator Debug | GitHub Actions |
+| -------- | ----------------- | ------------- | ------------------- | -------------- |
+| Bare RN 0.88.1 and community template 0.88.1 | Initial revision `b657143c` | BUILD_VERIFIED | BUILD_VERIFIED | [Run 47691547224](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47691547224) |
+| Expo 58.1.1, RN 0.88.1 and blank TypeScript template 58.0.37 | Corrected revision `3336f65c` | BUILD_VERIFIED | BUILD_VERIFIED | [Run 47694486379](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47694486379) |
+
+Revision `3336f65c` handles different Gradle dependency report ordering in the Android screening tool. The hosted runs cover Debug builds and linkage. Runtime and Release qualification are outside the workflow's scope. Checkpoint approval and hosted verification of the **SKIPPED** path are pending.
 
 ## Android Unit Test Toolchain
 

@@ -6,18 +6,29 @@ The [Environment Support matrix](../../docs/react-native/environment-support.mdx
 
 [Published package compatibility](../../.github/workflows/compatibility.yml) checks the stable npm `latest` tags for React Native and NotifyKit every Monday at 05:23 UTC. It resolves the official bare template for the same RN patch. It compares exact package versions, npm SHA-512 integrity values, tarball URLs, and a fingerprint of the workflow, build scripts and probe with [checkpoint.json](checkpoint.json).
 
-- An exact match reports **SKIPPED** for both platforms. A changed input, missing or unreadable checkpoint, or **Force** requests builds. The initial checkpoint is `null`, so screening runs before maintainers approve a checkpoint.
-- Use manual dispatch for latest stable or an exact bare RN version. Expo dispatch takes exact versions of Expo, RN, and the official blank TypeScript template. The selected RN must agree with the blank template, Expo's bundled RN and its embedded native template. Pinned and Expo runs always build. Prerelease versions are rejected.
+- For bare runs with both package selectors set to `latest` and **Force** off, an exact match against the maintainer-approved checkpoint reports **SKIPPED** for both platforms. A changed input, missing or unreadable checkpoint, or **Force** requests builds. Each run uses current npm metadata and the committed checkpoint without reusing receipts from earlier runs.
+- Use manual dispatch for latest stable or to pin React Native or NotifyKit to an exact published version. Expo dispatch takes exact versions of Expo, RN, and the official blank TypeScript template. The selected RN must agree with the blank template, Expo's bundled RN and its embedded native template. Pinned bare and Expo runs always request builds. Prerelease versions are rejected.
 - Android and iOS independently install isolated consumers using the same exact npm inputs passed by the resolve job. Each lane creates and checks its own npm locks, uses `npm ci`, and compares the NotifyKit TypeScript probe against an equivalent pristine install. Each lane checks autolinking and Codegen, performs a clean Expo prebuild when applicable, compiles Debug, and checks NotifyKit linkage in the APK or simulator app.
-- A successful platform job reports **BUILD_VERIFIED**. A failed platform job reports **BUILD_FAILED** and its step log shows the failing gate or setup action. Unavailable results report **BLOCKED**. Either platform can complete independently. Uploaded diagnostics are optional. Use **Re-run all jobs** for a fresh evaluation of both platforms, or dispatch with **Force** to bypass the checkpoint. GitHub retains outputs from jobs outside a partial rerun. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- A successful platform job reports **BUILD_VERIFIED**. A failed platform job reports **BUILD_FAILED** and its step log shows the failing gate or setup action. Unavailable results report **BLOCKED**. Either platform can complete independently. Uploaded diagnostics are optional. Use **Re-run all jobs** to reevaluate the workflow at the same revision, or dispatch with **Force** to request both builds regardless of the checkpoint. A partial GitHub rerun retains outputs from jobs outside that rerun. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 ### Approving the checkpoint
 
-Review the Android and iOS results from a successful bare run with both package selectors set to `latest`. Copy the JSON from the **Resolve npm inputs** job summary into `checkpoint.json` in a maintainer-reviewed change. The workflow has read-only repository permissions. Native runner image updates under the same label are picked up when screening next runs.
+Review the Android and iOS results from a successful bare run with the current tooling and both package selectors set to `latest`. Copy the JSON from the **Resolve npm inputs** job summary into `checkpoint.json` in a maintainer-reviewed change. The workflow has read-only repository permissions. Native runner image updates under the same label are picked up when screening next runs.
 
-### First hosted validation
+The committed checkpoint is still `null`. Checkpoint approval and hosted verification of the **SKIPPED** path are pending.
 
-Hosted CI is **NOT_RUN**. The iOS lane needs a runner with the `xcode-27` label and a compatible simulator SDK. Run **Force** for initial hosted validation. Use the job summary and any uploaded diagnostics to inspect the gates and binary linkage. The screening covers an arm64-v8a Debug APK and a generic Debug Simulator app. Runtime and Release qualification are outside this workflow.
+### Hosted Debug validation
+
+Both platforms reported **BUILD_VERIFIED** with published NotifyKit `10.10.2` in these manual runs.
+
+| Consumer | Screening tooling | GitHub Actions |
+| -------- | ----------------- | -------------- |
+| Bare RN 0.88.1 and community template 0.88.1 | Initial revision `b657143c` | [Run 47691547224](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47691547224) |
+| Expo 58.1.1, RN 0.88.1 and blank TypeScript template 58.0.37 | Corrected revision `3336f65c` | [Run 47694486379](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47694486379) |
+
+Revision `3336f65c` handles different Gradle dependency report ordering in the Android screening tool. The iOS lane needs an `xcode-27` runner with a compatible simulator SDK. The screening covers an arm64-v8a Debug APK and a generic Debug Simulator app. Runtime and Release qualification are outside this workflow. Use the job summary and any uploaded diagnostics to inspect the gates and linkage.
+
+### Manual input examples
 
 | Input                          | Bare example         | Expo example |
 | ------------------------------ | -------------------- | ------------ |
