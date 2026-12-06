@@ -6,14 +6,13 @@ This app is intentionally separate from `apps/smoke`, which remains the full Rea
 
 Scope note:
 
-- This fixture currently tracks Expo SDK 55 / React Native 0.83.x.
-- It was not updated as part of the React Native 0.85.3 library and bare-smoke maintenance step.
-- React Native 0.85 validation for Expo will be handled separately after a stable Expo SDK based on React Native 0.85 is available.
+- This fixture currently tracks Expo SDK 57 / React Native 0.86.x.
+- The bare smoke app in `apps/smoke` tracks React Native 0.85.3.
 - Beta Expo SDKs are not treated as this fixture's stable validation baseline unless explicitly approved by the PO.
 
 ## Scope
 
-- Expo SDK 55 development build flow.
+- Expo SDK 57 development build flow.
 - Local workspace dependency: `react-native-notify-kit: workspace:*`.
 - Manual runtime checks for `getNotificationSettings`, `requestPermission`, Android channel creation/readback, `displayNotification`, `getDisplayedNotifications`, foreground `DELIVERED`/`PRESS`, `cancelNotification`, and `cancelAllNotifications`.
 - Config plugin resolution with iOS Notification Service Extension config validation and EAS `appExtensions` metadata.
