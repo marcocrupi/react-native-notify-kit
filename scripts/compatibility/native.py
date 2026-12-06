@@ -95,10 +95,13 @@ def gradle_module_versions(log, module):
 
 
 def android_versions(log, rn):
-    require("debugRuntimeClasspath -" in log and "> Task :buildEnvironment" in log,
+    runtime_start = log.find("debugRuntimeClasspath -")
+    tools_start = log.find("> Task :buildEnvironment")
+    require(runtime_start >= 0 and tools_start >= 0,
             "Missing actual Android dependency or build-tool graph")
-    graph = log[log.index("debugRuntimeClasspath -"):]
-    runtime, tools = graph.split("> Task :buildEnvironment", 1)
+    graph = log[min(runtime_start, tools_start):]
+    runtime = log[runtime_start:].split("\n> Task ", 1)[0]
+    tools = log[tools_start:].split("\n> Task ", 1)[0]
     require(f"project :{KIT}" in runtime and " FAILED" not in graph,
             "Android Debug dependency graph omitted NotifyKit or has unresolved dependencies")
     require(gradle_module_versions(runtime, "react-android") == {rn}, "Android graph selected another RN")

@@ -118,22 +118,30 @@ class ScreeningTest(unittest.TestCase):
             equivalent_locks(candidate, control)
 
     def test_gradle_graph_reports_selected_tool_versions(self):
-        log = r"""debugRuntimeClasspath - Runtime
+        runtime = r"""> Task :app:dependencies
+
+debugRuntimeClasspath - Runtime
 +--- project :react-native-notify-kit
 +--- com.facebook.react:react-android:0.88.1
 \--- com.facebook.hermes:hermes-android:260318099.0.5
-> Task :buildEnvironment
+"""
+        tools = r"""> Task :buildEnvironment
+
 classpath
 +--- com.android.tools.build:gradle:9.2.1
 \--- org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.0 -> 2.2.10 (*)
 """
-        _, versions = android_versions(log, "0.88.1")
-        self.assertEqual(versions, {"react-android": "0.88.1", "hermes": "260318099.0.5",
-                                    "agp": "9.2.1", "kotlin": "2.2.10"})
+        for order, log in (("runtime first", runtime + tools), ("build tools first", tools + runtime)):
+            with self.subTest(order=order):
+                graph, versions = android_versions(log, "0.88.1")
+                self.assertEqual(versions, {"react-android": "0.88.1", "hermes": "260318099.0.5",
+                                            "agp": "9.2.1", "kotlin": "2.2.10"})
+                self.assertIn("debugRuntimeClasspath - Runtime", graph)
+                self.assertIn(tools, graph)
+                with self.assertRaises(Failed):
+                    android_versions(log, "0.88.2")
         with self.assertRaises(Failed):
-            android_versions(log, "0.88.2")
-        with self.assertRaises(Failed):
-            android_versions(log.split("> Task")[0], "0.88.1")
+            android_versions(runtime, "0.88.1")
 
 
 class WorkflowTest(unittest.TestCase):
