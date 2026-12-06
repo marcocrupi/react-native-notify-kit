@@ -59,7 +59,9 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 
 The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0). The fork retains the original `@notifee/react-native` public API.
 
-**10.10.2 fixes iOS one-off timestamp triggers ([#97](https://github.com/marcocrupi/react-native-notify-kit/issues/97)).** Pending notifications scheduled with this release keep their intended delivery time across device time-zone and calendar changes. Reschedule pending one-off triggers created with earlier versions to apply the fix.
+**10.10.3** updates development and smoke-test dependencies and adds React Native and Expo compatibility screening and documentation. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
+
+**10.10.2 fixes iOS one-off timestamp triggers ([#97](https://github.com/marcocrupi/react-native-notify-kit/issues/97)).** One-off triggers created with 10.10.2 or later keep their intended delivery time across device time-zone and calendar changes. Reschedule pending one-off triggers created before 10.10.2 to apply the fix.
 
 **10.10.1 iOS NSE and Android permission fixes — [#95](https://github.com/marcocrupi/react-native-notify-kit/issues/95), [#92](https://github.com/marcocrupi/react-native-notify-kit/issues/92):** Expo and bare CLI NSE generators now set `$NotifeeExtension = true` before autolinking so only `RNNotifeeCore` is compiled, incremental `expo prebuild` keeps React Native's `RCTNewArchEnabled` entry in the NSE `Info.plist`, iOS delegate forwarding contains duplicate-peer and synchronous delegate cycles, and Android `requestPermission()` starts on the main thread.
 
