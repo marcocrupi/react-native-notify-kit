@@ -1,28 +1,33 @@
 ---
 title: Environment Support
-description: Understand how the package integrates with the various development ecosystems.
+description: React Native and Expo requirements, compatibility limits, and validation evidence for NotifyKit.
 ---
 
 ## Support Table
 
-The table below lists the current supported environments for `react-native-notify-kit` and the repository's current development target:
+NotifyKit requires React Native's **New Architecture**. The project prioritizes actively maintaining compatibility with the [latest stable React Native](https://reactnative.dev/versions) and preserving backward compatibility where sustainable. Validation applies to the versions, configurations and features described on this page. The definitive minimum React Native version is pending qualification.
 
-| Environment                                           | Supported              | Notes                                                                                                              |
-| ----------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| React Native                                          | >= 0.73.0 (peer range) | **New Architecture required.** Development target: 0.85.3; see [RN 0.88 validation](#react-native-088-validation). |
-| Android APIs                                          | Android 7.0+ (API 24)  | Library module baseline: `minSdk = 24`, `targetSdk = 35`; host compile SDK inherited with minimum/fallback 35.     |
-| iOS version                                           | 15.1+                  | Matches the `RNNotifee.podspec` platform target.                                                                   |
-| [Hermes Support](https://reactnative.dev/docs/hermes) | Yes                    | Default on modern React Native.                                                                                    |
-| Packagers                                             | Metro                  | Untested on non-standard packagers.                                                                                |
+| Environment                   | Requirement or scope                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Published RN peer range       | `>=0.73.0` in NotifyKit 10.10.2. See the [known limits](#older-react-native-templates).                          |
+| Bare development target       | React Native 0.85.3. See [RN 0.88 validation](#react-native-088-validation) for evidence on the newer line.      |
+| Android                       | Library runtime floor is Android 7.0 (API 24). Consumer compile SDK is at least 35.                              |
+| iOS                           | Both NotifyKit podspecs require iOS 15.1 or later. RN or Expo can require a higher target.                       |
+| JavaScript engine and bundler | Use the Hermes and Metro settings from your RN or Expo template. Alternate engines and bundlers are unqualified. |
+
+## Older React Native templates
+
+**NotifyKit 10.10.2 cannot build on Android with RN 0.73.** Its Kotlin `NotifeePackage` extends `BaseReactPackage`, which is absent from RN 0.73 and first shipped in RN 0.74. The published peer range still admits RN 0.73 during package resolution. [Published 10.10.2 npm manifest](https://registry.npmjs.org/react-native-notify-kit/10.10.2) · [RN 0.74.0 Android source](https://github.com/react/react-native/blob/v0.74.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/BaseReactPackage.java)
+
+The stock templates checked for RN 0.73–0.75 (0.73.0, 0.73.11, 0.74.7 and 0.75.5) use Android compile SDK 34, AGP below 8.6.0 and an iOS deployment target of 13.4. Those defaults fall below NotifyKit's build requirements on both platforms. The template findings apply to these stock configurations. RN 0.76.9 is a candidate for minimum-version qualification and remains unverified. [RN 0.73 release notes](https://reactnative.dev/blog/2023/12/06/0.73-debugging-improvements-stable-symlinks) · [RN 0.76 release notes](https://reactnative.dev/blog/2024/10/23/release-0.76-new-architecture)
 
 ## Additional Requirements
 
-- **Xcode**: 14.3 or higher (required by iOS 15.1 deployment target + modern React Native).
-- **Java**: JDK 17+ for Android builds. JDK 17 and JDK 21 are validated baselines. Newer JDKs may work when supported by the consumer Android toolchain. JDK 8 and 11 are **not** supported.
-- **Android Gradle Plugin**: API 35 and WorkManager 2.11.1 require at least 8.6.0; higher compile SDKs and React Native versions can require newer AGP.
-- **Gradle**: select the version supported by the chosen AGP and React Native template. AGP 8.6 requires at least Gradle 8.7; Gradle 8.x is not a universal requirement.
-- **Node**: >= 22 (matches the repository's toolchain).
-- **Yarn**: 4.6.0 (matches the repository's package manager).
+- **New Architecture.** RN 0.76 enabled it by default. From RN 0.82 it is the only architecture. For Expo, use the New Architecture settings for your SDK. [RN 0.76](https://reactnative.dev/blog/2024/10/23/release-0.76-new-architecture) · [RN 0.82](https://reactnative.dev/blog/2025/10/08/react-native-0.82) · [Expo architecture guide](https://docs.expo.dev/guides/new-architecture/)
+- **Android.** Use a JDK supported by your RN or Expo build toolchain, with JDK 17 as the library minimum. The checks below used JDK 17 and 21 in their stated configurations. API 35 and WorkManager 2.11.1 require AGP 8.6.0 or later. AGP 8.6 requires Gradle 8.7 or later. Higher SDKs can require newer tools. [Android tooling compatibility](https://developer.android.com/build/releases/about-agp)
+- **Bare iOS.** Select Xcode for the app's RN release. RN 0.81 raised its minimum to Xcode 16.1, which is also the upstream minimum for RN 0.85.3 and 0.88.1. Apps built with the iOS 27 SDK require the UIKit scene lifecycle to launch on iOS 27. The RN 0.88 community template adopts it. [RN 0.81](https://reactnative.dev/blog/2025/08/12/react-native-0.81) · [RN 0.88](https://reactnative.dev/blog/2026/10/19/react-native-0.88) · [Apple UIKit guidance](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle)
+- **Expo.** Follow the requirements for your exact SDK and build image. For example, SDK 57 uses RN 0.86 and Android compile SDK 36. SDK 58 uses RN 0.88 and compile SDK 37. The Expo SDK reference lists iOS 16.4+ and Xcode 26.4+ for both. [Expo SDK reference](https://docs.expo.dev/versions/latest/) · [EAS build images](https://docs.expo.dev/build-reference/infrastructure/)
+- **Node and package manager.** Use the engine range and tooling for your RN or Expo version. For example, RN 0.88.1 declares Node `^22.13.0 || ^24.3.0 || >=26.0.0`. Yarn 4.6.0 is pinned for the NotifyKit repository. [RN 0.88.1 manifest](https://github.com/react/react-native/blob/v0.88.1/packages/react-native/package.json)
 
 ## Android Baselines and Validation Targets
 
@@ -34,9 +39,15 @@ The table below lists the current supported environments for `react-native-notif
 
 ## React Native 0.88 Validation
 
-TypeScript builds, consumer type checks and client tests passed with React Native 0.85.3 and 0.88.0. The Server SDK tests also passed. Android native tests passed with RN 0.85.3/JDK 17 and RN 0.88/JDK 21.
+- **TypeScript and Android host tests.** TypeScript builds, consumer type checks and client tests passed with RN 0.85.3 and 0.88.0. Server SDK tests also passed. Android native tests passed with RN 0.85.3/JDK 17 and RN 0.88/JDK 21. [10.9.0 release notes](/react-native/release-notes)
+- **Android device checks.** An RN 0.88/SDK 37 Android build and selected notification APIs were verified on a Pixel running Android 17/API 37 before the final asset-validator changes. Those changes have host-only regression coverage. FCM, foreground-service recovery and consumer-specific native modules remain unqualified in that setup. [10.9.0 release notes](/react-native/release-notes)
+- **iOS one-off timestamp triggers.** For the 10.10.2 fix, the packed PR #98 candidate passed Release arm64 build, launch and simulator trigger API checks with RN 0.88.1 and Xcode 27.0. Three one-off notifications were delivered on an iPhone 16e running iOS 27.2.1 with the app closed at delivery, including two time-zone changes. The device run covered the one-off trigger fix. [PR #98](https://github.com/marcocrupi/react-native-notify-kit/pull/98) · [10.10.2 release](https://github.com/marcocrupi/react-native-notify-kit/releases/tag/v10.10.2)
 
-An RN 0.88/SDK 37 Android build and selected notification APIs were verified on a Pixel running Android 17/API 37 before the final asset-validator changes; those final changes have host regression coverage, not a new device qualification. These checks do not establish full support for every RN 0.88 feature. FCM, foreground-service recovery and consumer-specific native modules are not fully qualified in that setup.
+Full qualification with the published package on RN 0.88.1 remains open for Android and iOS.
+
+## Expo validation history
+
+The repository's Expo development fixture uses Expo 57.0.34 and RN 0.86.3. The 10.4.0 Expo CNG runtime and FCM checks used SDK 55 and RN 0.83.6. They covered selected development-build scenarios, including Android data-only delivery and tap routing, iOS foreground FCM, and NSE processing. The SDK 55 results apply to the historical fixture. See the [FCM validation limits](/fcm-mode#known-limitations) for the recorded coverage.
 
 ## Android Unit Test Toolchain
 

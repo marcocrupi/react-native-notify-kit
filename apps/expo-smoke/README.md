@@ -6,7 +6,7 @@ This app is intentionally separate from `apps/smoke`, which remains the full Rea
 
 Scope note:
 
-- This fixture currently tracks Expo SDK 57 / React Native 0.86.x.
+- The current fixture resolves Expo 57.0.34 and uses React Native 0.86.3. See [Environment Support](../../docs/react-native/environment-support.mdx#expo-validation-history) for the scope of Expo validation.
 - The bare smoke app in `apps/smoke` tracks React Native 0.85.3.
 - Beta Expo SDKs are not treated as this fixture's stable validation baseline unless explicitly approved by the PO.
 
@@ -88,17 +88,17 @@ When `EXPO_PUBLIC_NOTIFYKIT_EXPO_SMOKE_FCM=1` is active, both file env variables
 
 ### Validation status
 
-The 10.4.2 iOS validation covered a clean Expo iOS prebuild and CocoaPods install with `NotifyKitNSE` enabled. It was validated locally with `EXPO_USE_PRECOMPILED_MODULES=1`, clean iOS prebuild, CocoaPods install, and physical iPhone build/install.
+The 10.4.2 results below apply to the historical Expo SDK 55 / RN 0.83.6 fixture. Local iOS validation covered clean prebuild, CocoaPods install with `NotifyKitNSE` enabled, and physical iPhone build/install using `EXPO_USE_PRECOMPILED_MODULES=1`.
 
 The iOS Expo smoke fixture uses `expo-build-properties` with `ios.useFrameworks: "static"` and targeted `ios.forceStaticLinking` for `RNFBApp` and `RNFBMessaging`, because this fixture includes RNFirebase. This is fixture validation setup, not automatic Firebase configuration performed by NotifyKit for consumer apps. The generated `NotifyKitNSE` Podfile target is expected to inherit static-framework linkage from the host target.
 
-Android EAS Build was validated for this smoke fixture with the `development` profile. The remote build resolved Firebase file environment variables, enabled Corepack/Yarn 4, loaded the dynamic Expo config through the EAS config reader, resolved the NotifyKit config plugin from the workspace archive, ran prebuild/Gradle, and produced an APK artifact.
+The historical Android EAS build used the `development` profile. The remote build resolved Firebase file environment variables, enabled Corepack/Yarn 4, loaded the dynamic Expo config through the EAS config reader, resolved the NotifyKit config plugin from the workspace archive, ran prebuild/Gradle, and produced an APK artifact.
 
 The APK artifact was not used for a full runtime FCM smoke in that validation pass.
 
 EAS iOS cloud build was not run. EAS iOS validation requires Apple credentials/provisioning and should be treated as a separate gate.
 
-This validation is for the Expo smoke fixture only and is not a generic guarantee for all consumer EAS builds.
+These results cover the historical fixture's build configurations. The current SDK 57 fixture has a separate validation scope.
 
 ## Opt-In FCM Runtime
 

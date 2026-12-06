@@ -5,6 +5,8 @@ description: Quick start guide for installing and running on React Native.
 
 ## 1. Install from npmjs.com
 
+Check [Environment Support](/react-native/environment-support) for the requirements and validation evidence for your RN or Expo version before installing.
+
 Install the package at the root of your React Native project with [npm](https://www.npmjs.com/) or [Yarn](https://yarnpkg.com/):
 
 ```bash
@@ -39,7 +41,7 @@ Positive integer API levels in the 32-bit integer range, decimal strings such as
 
 This convention does not discover SDK values held only in the app's Android DSL, version catalogs, convention plugins or preview configuration. Non-standard hosts must expose a usable `rootProject.ext.compileSdkVersion` before this module is evaluated to select a higher SDK. The library does not mutate host properties or require SDK 37. It explicitly sets `aarMetadata.minCompileSdk = 35` to preserve the dependency baseline even with [AGP 9, which otherwise defaults the AAR consumer minimum to the compile SDK](https://developer.android.com/build/releases/agp-9-0-0-release-notes#behavior-changes). Compiling with 37 does not by itself require consumers to compile with 37; dependencies may impose their own minimums.
 
-The repository's React Native 0.85.3 bare smoke app is configured with `compileSdkVersion = 36`, `targetSdkVersion = 36`, and Gradle wrapper 9.3.1. These are the smoke target's values, not universal consumer requirements. Separate RN 0.88/SDK 37 build and selected device checks are described in [Environment Support](/react-native/environment-support#react-native-088-validation); they do not establish full RN 0.88 support.
+See [Android baselines and validation targets](/react-native/environment-support#android-baselines-and-validation-targets) for the bare smoke toolchain and [RN 0.88 validation](/react-native/environment-support#react-native-088-validation) for the scoped build and device checks.
 
 ### 2b. Gradle versions
 
@@ -51,19 +53,17 @@ The legacy standalone classpath declaration is aligned to AGP 8.6.0, but `packag
 
 ### 2c. Java version
 
-The library is compiled with Java 17 (`sourceCompatibility = VERSION_17`, `targetCompatibility = VERSION_17`). Android builds require JDK 17 or newer. JDK 17 and JDK 21 are the validated baselines. Newer JDK versions are not blocked by NotifyKit, but compatibility depends on the consumer Android toolchain: Gradle, Android Gradle Plugin, Kotlin, React Native, and Expo/EAS build images where applicable. JDK 8 and 11 are **not** supported.
+The library compiles to Java 17 bytecode. Use a JDK supported by your RN or Expo build toolchain, with JDK 17 as the library minimum. See [Environment Support](/react-native/environment-support#additional-requirements) for the build requirements.
 
 For contributors running the library's Robolectric 4.17 tests, API 36/37 simulations require a JDK 21 test JVM; the Java/Kotlin targets remain 17. See [Android Unit Test Toolchain](/react-native/environment-support#android-unit-test-toolchain) for the API 24 default and JDK 17 test selection. This is separate from consumer build and Android runtime requirements.
 
 ### 2d. React Native and New Architecture
 
-- **React Native**: `>=0.73` (peer dependency).
-- **New Architecture**: required. The bridge is a TurboModule; the library does not support the old bridge. Ensure `newArchEnabled=true` in `android/gradle.properties` and `RCT_NEW_ARCH_ENABLED=1` in your iOS build environment (enabled by default in RN 0.76+).
-- **Current development target**: React Native 0.85.3.
+NotifyKit requires the New Architecture. It is the default from RN 0.76 and the only architecture from RN 0.82. See [Environment Support](/react-native/environment-support#support-table) for the published peer range and the current compatibility boundary.
 
 ### 2e. iOS deployment target
 
-The iOS pod targets **iOS 15.1+** (`RNNotifee.podspec`). Make sure your app's iOS deployment target is 15.1 or higher.
+NotifyKit's pods require **iOS 15.1 or later**. Use a higher deployment target if required by your app's RN or Expo version, and select Xcode for that version. See [Environment Support](/react-native/environment-support#additional-requirements) for version-specific requirements.
 
 ## 3. Autolinking with React Native
 
@@ -94,7 +94,7 @@ This patches your `.pbxproj` and `Podfile` automatically and generates a `Notify
 
 ### Expo Support
 
-The library works with Expo via the bare workflow or custom-dev-client (not Expo Go — notifications require native code).
+Use a custom native development build for Expo CNG or integrate NotifyKit into your existing Expo native project. Expo Go cannot load NotifyKit's native module. See [Environment Support](/react-native/environment-support#expo-validation-history) for the scope of Expo validation.
 
 For Android local scheduled triggers, Expo CNG/prebuild projects receive NotifyKit's library
 manifest entries through the normal Android manifest merge. That includes
@@ -106,48 +106,8 @@ receiver declaration or intent filters instead of preserving the merged entries.
 scheduled trigger recovery, inspect the final merged manifest generated by the Android build, not
 only `app.json`, `app.config.js`, or `android/app/src/main/AndroidManifest.xml`.
 
-Override the Android SDK versions through `expo-build-properties` when your Expo SDK and React Native template require it:
-
-```bash
-npx expo install expo-build-properties
-```
-
-Then in your `app.json` / `app.config.js`, keep values at or above the library baseline and use newer values when required by your Expo SDK:
-
-```js
-{
-  "name": "my app",
-  "plugins": [
-    [
-      "expo-build-properties",
-      {
-        "android": {
-          "compileSdkVersion": 35,
-          "targetSdkVersion": 35,
-          "minSdkVersion": 24
-        }
-      }
-    ]
-  ]
-}
-```
+Use the Android SDK versions selected by your Expo SDK, subject to NotifyKit's [Android build requirements](/react-native/environment-support#android-baselines-and-validation-targets).
 
 Run `npx expo prebuild` and rebuild your app as described in the ["Adding custom native code"](https://docs.expo.dev/workflow/customizing/) guide.
 
-For EAS Build, use an image that ships a supported JDK, preferably one of the validated baselines (JDK 17 or JDK 21). In `eas.json`:
-
-```json
-{
-  "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal",
-      "android": {
-        "image": "latest"
-      }
-    }
-  }
-}
-```
-
-`"image": "latest"` resolves to the current Ubuntu image with JDK 17 as of Expo SDK 50+. See the [EAS Build server infrastructure docs](https://docs.expo.dev/build-reference/infrastructure/) for the full list of images.
+For EAS Build, select an image for your project's Expo SDK and native toolchain. The `auto` alias uses your project configuration, Expo SDK and RN version. Check the image and toolchain selected for your build in the **Spin up build environment** log. [EAS Build server infrastructure](https://docs.expo.dev/build-reference/infrastructure/)

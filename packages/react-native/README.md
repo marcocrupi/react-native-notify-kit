@@ -12,7 +12,7 @@ Maintained Notifee-compatible fork: a feature-rich React Native notification lib
   <a href="https://www.npmjs.com/package/react-native-notify-kit"><img src="https://img.shields.io/npm/dw/react-native-notify-kit.svg" alt="Weekly npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-green.svg" alt="Platform">
-  <img src="https://img.shields.io/badge/React%20Native-%3E%3D0.73-blue.svg" alt="React Native">
+  <a href="https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support"><img src="https://img.shields.io/badge/React%20Native-New%20Architecture-blue.svg" alt="React Native New Architecture required"></a>
   <a href="https://docs.page/marcocrupi/react-native-notify-kit/react-native/overview"><img src="https://img.shields.io/badge/docs-docs.page-blue.svg" alt="Documentation"></a>
   <a href="https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/linting.yml"><img src="https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/linting.yml/badge.svg?branch=main" alt="Code Quality Checks on main"></a>
 </p>
@@ -49,15 +49,14 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 - Expo CNG / prebuild support for development builds. Expo Go is not supported.
 - iOS FCM Mode Notification Service Extension automation via config plugin.
 - Android foreground service manifest configuration via config plugin, with explicit opt-in for foreground service types.
-- Android Expo FCM smoke validation using RNFirebase data-only messages and `notifee.handleFcmMessage`.
-- React Native peer dependency: `>=0.73`; see the [validation scope](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support#react-native-088-validation) for tested versions.
+- The project prioritizes actively maintaining compatibility with the latest stable React Native. The definitive minimum is pending qualification. See [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) for the published peer range, known limits and validation evidence.
 - Development target: React Native `0.85.3`
 - License: `Apache-2.0`
 - Full changelog: [CHANGELOG.md](CHANGELOG.md)
 - See the [security policy](https://github.com/marcocrupi/react-native-notify-kit/blob/main/SECURITY.md) for supported versions and private vulnerability reporting.
 - See the [contribution guide](https://github.com/marcocrupi/react-native-notify-kit/blob/main/CONTRIBUTING.md) for filing issues, setting up the development environment, and running tests.
 
-The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0) and the public API is **100% compatible** with the original `@notifee/react-native` — migration is a safe, drop-in replacement.
+The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0). The fork retains the original `@notifee/react-native` public API.
 
 **10.10.2 fixes iOS one-off timestamp triggers ([#97](https://github.com/marcocrupi/react-native-notify-kit/issues/97)).** Pending notifications scheduled with this release keep their intended delivery time across device time-zone and calendar changes. Reschedule pending one-off triggers created with earlier versions to apply the fix.
 
@@ -89,7 +88,7 @@ For iOS, run `cd ios && pod install` after installing.
 
 ## Migration from @notifee/react-native
 
-If you're coming from the original Notifee package, migrating takes just a few steps:
+Check your app against [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) before migrating from the original Notifee package.
 
 1. **Swap the package:**
 
@@ -112,8 +111,6 @@ If you're coming from the original Notifee package, migrating takes just a few s
    ```bash
    cd ios && pod install
    ```
-
-No native code changes are required. The public API is fully compatible with `@notifee/react-native`.
 
 ## Quick Start
 
@@ -236,7 +233,7 @@ Need to inspect or patch a reconstructed notification before display—for examp
 
 ### Expo CNG / development builds
 
-Expo CNG / development builds are supported. Expo Go is not supported because this library requires native modules and native notification targets/capabilities.
+Use a custom native development build for Expo CNG. Expo Go cannot load NotifyKit's native module. See [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) for Expo requirements and recorded validation.
 
 On iOS, add the config plugin to your Expo config and run prebuild; the plugin generates and wires the Notification Service Extension used by NotifyKit FCM Mode.
 
@@ -262,7 +259,7 @@ export default {
 };
 ```
 
-On Android, FCM Mode stays data-only. Configure Firebase and RNFirebase in the app, create the Android channel used by your payloads, then call `notifee.handleFcmMessage(remoteMessage)` from RNFirebase `onMessage` and `setBackgroundMessageHandler`. The Expo smoke app validates foreground and background delivery with the `android-expo-smoke` scenario on a real device.
+On Android, FCM Mode stays data-only. Configure Firebase and RNFirebase in the app, create the Android channel used by your payloads, then call `notifee.handleFcmMessage(remoteMessage)` from RNFirebase `onMessage` and `setBackgroundMessageHandler`. The 10.4.0 Android device run used Expo SDK 55 and RN 0.83.6 and covered foreground and background delivery with the `android-expo-smoke` scenario.
 
 #### Android notification small icons
 
@@ -551,11 +548,8 @@ This fork is a complete migration to React Native's **New Architecture**:
 - **TurboModules only** — no legacy Bridge support (`NativeModules` replaced with `TurboModuleRegistry`)
 - **Android bridge rewritten in Kotlin** (original was Java)
 - **iOS bridge uses Objective-C++** with `NativeNotifeeModuleSpecJSI` TurboModule conformance
-- **React Native peer dependency >=0.73**, development target **0.85.3**
-- **Toolchain**: Yarn 4, Node 22+, JDK 17+ for Android builds. Library `minSdk = 24` and `targetSdk = 35`; `compileSdk` inherits a usable `rootProject.ext.compileSdkVersion`, with a minimum/fallback of 35. SDK 37 is not required; the AAR consumer minimum stays at 35, including with AGP 9.
-- **Android JDK baseline**: JDK 17 and JDK 21 are the validated Android build baselines; newer JDKs are not blocked by NotifyKit but depend on the consumer Android toolchain
 - **Single Android module** — the original Notifee shipped a pre-compiled AAR bundled inside the npm tarball under a frozen Maven coordinate; this fork compiles the core from source as part of the React Native bridge module on every consumer build. Eliminates the `FAIL_ON_PROJECT_REPOS` issue on RN 0.74+ and the Gradle cache staleness bug that could serve outdated bytecode after `yarn upgrade`.
-- **Expo CNG development builds** — iOS FCM Mode NSE automation and Android foreground service manifest configuration are available through the config plugin. Android Expo FCM smoke validation uses RNFirebase data-only messages plus `notifee.handleFcmMessage`.
+- **Expo CNG development builds** — iOS FCM Mode NSE automation and Android foreground service manifest configuration are available through the config plugin.
 - **Public API compatibility** — existing apps use the same APIs to create, retrieve, update, and cancel trigger notifications
 - **38 upstream bugs fixed** — see [Bugs Fixed from Upstream Notifee](#bugs-fixed-from-upstream-notifee) below
 - **Reliable trigger notifications** — AlarmManager is the default backend instead of WorkManager, with automatic fallback when exact alarm permission is not granted
@@ -563,7 +557,7 @@ This fork is a complete migration to React Native's **New Architecture**:
 - **New API: `setNotificationConfig()`** — opt-out flag to prevent Notifee from intercepting iOS remote notification handlers (see [New APIs](#new-apis) below)
 - **Baseline Profile** — the library AAR ships a Baseline Profile that instructs ART to AOT-compile the foreground service notification hot path at install time, eliminating JIT penalty on first invocation
 
-Android API 35 and the current WorkManager dependency require **AGP 8.6.0 or newer** (AGP 8.6 requires Gradle 8.7). Higher SDKs need a compatible toolchain: API 36 requires AGP 8.9.1 or newer; API 37 requires AGP 9.1.1 or newer. Select Gradle for the chosen AGP and React Native version using the [Android compatibility tables](https://developer.android.com/build/releases/about-agp). The RN 0.85.3 smoke app remains configured for SDK 36 and Gradle 9.3.1. TypeScript builds, consumer types and client tests have also been validated with RN 0.88.0; Android build and selected device checks covered RN 0.88 with SDK 37. See the [environment support guide](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support#react-native-088-validation) for the scope and remaining limits. Hosts that only configure the app DSL or a version catalog must expose the root extra property before the library is evaluated to opt into a higher SDK. See the [installation guide](https://docs.page/marcocrupi/react-native-notify-kit/react-native/installation) for accepted values, fallback behavior, and standalone build limitations.
+See [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) for Android and iOS build requirements and the scope of RN 0.88 validation. The [installation guide](https://docs.page/marcocrupi/react-native-notify-kit/react-native/installation) covers Android SDK configuration.
 
 ## Bugs Fixed from Upstream Notifee
 
