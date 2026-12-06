@@ -9,10 +9,12 @@ Maintained Notifee-compatible fork: a feature-rich React Native notification lib
 
 <p align="center">
   <a href="https://www.npmjs.com/package/react-native-notify-kit"><img src="https://img.shields.io/npm/v/react-native-notify-kit.svg" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/react-native-notify-kit"><img src="https://img.shields.io/npm/dw/react-native-notify-kit.svg" alt="Weekly npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-green.svg" alt="Platform">
   <img src="https://img.shields.io/badge/React%20Native-%3E%3D0.73-blue.svg" alt="React Native">
   <a href="https://docs.page/marcocrupi/react-native-notify-kit/react-native/overview"><img src="https://img.shields.io/badge/docs-docs.page-blue.svg" alt="Documentation"></a>
+  <a href="https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/linting.yml"><img src="https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/linting.yml/badge.svg?branch=main" alt="Code Quality Checks on main"></a>
 </p>
 
 <hr/>
@@ -52,6 +54,8 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 - Development target: React Native `0.85.3`
 - License: `Apache-2.0`
 - Full changelog: [CHANGELOG.md](CHANGELOG.md)
+- See the [security policy](https://github.com/marcocrupi/react-native-notify-kit/blob/main/SECURITY.md) for supported versions and private vulnerability reporting.
+- See the [contribution guide](https://github.com/marcocrupi/react-native-notify-kit/blob/main/CONTRIBUTING.md) for filing issues, setting up the development environment, and running tests.
 
 The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0) and the public API is **100% compatible** with the original `@notifee/react-native` — migration is a safe, drop-in replacement.
 
@@ -62,6 +66,16 @@ The native core (NotifeeCore) is compiled from source as part of the bridge modu
 **10.10.0 Android permissions:** new `shouldShowRequestPermissionRationale()` query for Android's current recommendation to show explanatory UI before requesting notification permission. The result does not determine whether another permission dialog can appear.
 
 **10.9.1 Android fixes — [#88](https://github.com/marcocrupi/react-native-notify-kit/issues/88):** `getInitialNotification()` no longer replays consumed identifiable interactions; new interactions, including taps reusing a notification ID, remain available. Supported recovery and native full-screen capture use the [documented one-shot and latest-wins semantics and limits](https://docs.page/marcocrupi/react-native-notify-kit/react-native/events#android-consumption-and-recovery). Related upstream [notifee#880](https://github.com/invertase/notifee/issues/880) is not claimed fully resolved by this qualification.
+
+## Ecosystem Adoption
+
+Mendix documents the replacement of `@notifee/react-native` with `react-native-notify-kit` in these native mobile releases.
+
+- [Native Mobile Builder 1.0.147](https://docs.mendix.com/releasenotes/mobile/mendix-native-mobile-builder/#10147) (August 12, 2026) switched the local notifications library for Studio Pro 11 and later.
+- Native Template [20.0.0](https://docs.mendix.com/releasenotes/mobile/nt-20-rn/#2000) (August 3, 2026), [19.1.3](https://docs.mendix.com/releasenotes/mobile/nt-19-rn/#1913) and [17.4.1](https://docs.mendix.com/releasenotes/mobile/nt-17-rn/#1741) (both August 7, 2026).
+- Make It Native App [11.12.1](https://docs.mendix.com/releasenotes/mobile/make-it-native/#android-11121--ios-11121) and [11.6.7](https://docs.mendix.com/releasenotes/mobile/make-it-native/#android-1167--ios-1167) (both released August 12, 2026, for Android and iOS).
+
+This documented third-party use implies no affiliation, sponsorship, or endorsement.
 
 ## Installation
 
