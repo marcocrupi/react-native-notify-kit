@@ -14,15 +14,15 @@ tasks, directly from your application (e.g. Button press) or via 3rd party servi
 This flexibility opens up a key challenge for React Native developers; handling events when the application is both
 active & killed. Notify Kit provides a simple API for handling both scenarios.
 
+The 10.10.2 pilot on RN 0.88.1 observed a foreground `PRESS` when a notification tap reopened a process-dead Android or iOS app. The matching notification was also available once through `getInitialNotification()`. The expected cold background route failed in the pilot and remains under review. [Observed cases and limits](/react-native/environment-support#react-native-088-validation)
+
 ## Foreground Events
 
 An application is deemed in the "foreground" only under the following situation:
 
 - The device is unlocked, and the application is running & is in view (foreground).
 
-In any other situation a [Background Event](/react-native/events#background-events) is used instead. If the user
-has opened your application and switched to another task (e.g. opened another app, pressed the "home" button) but not
-closed/quit your application, it is still classed as being in the background.
+An app that is still running after the user switches tasks or presses Home is in the background. See the [pilot results](/react-native/environment-support#react-native-088-validation) for the observed route when a notification tap starts a new process.
 
 To handle foreground events, the [`useEffect`](https://reactjs.org/docs/hooks-effect.html) hook can be used with the
 [`onForegroundEvent`](/react-native/reference/onforegroundevent) method:
@@ -56,7 +56,7 @@ asynchronous actions such as performing a HTTP request.
 To learn about handling user interaction with events, view the [Android Interaction](/react-native/android/interaction)
 documentation.
 
-> **iOS tap routing.** On iOS, a tap on a notification while the app is in **background or killed** is routed to `onBackgroundEvent` — not `onForegroundEvent` — even though iOS then brings the app to the foreground. At the moment iOS delivers the tap to the `UNUserNotificationCenter` delegate, `UIApplication.applicationState` is `Inactive` (not `Active`), so the routing is based on "app was not active when the tap happened". Register **both** handlers if you need to react to taps in every app state. See [iOS Interaction → Foreground vs background routing](/react-native/ios/interaction#foreground-vs-background-routing) for the native-side detail. Resolves the confusion reported in upstream [invertase/notifee#1155](https://github.com/invertase/notifee/issues/1155).
+> **iOS tap routing.** The pilot observed `onBackgroundEvent` when the app was still running in the background. Register both handlers to handle taps across app states. [iOS notification interaction](/react-native/ios/interaction#foreground-vs-background-routing)
 
 ### Android event buffering and ReactContext transitions
 

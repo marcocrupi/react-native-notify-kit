@@ -5,7 +5,7 @@ description: Quick start guide for installing and running on React Native.
 
 ## 1. Install from npmjs.com
 
-Check [Environment Support](/react-native/environment-support) for the requirements and validation evidence for your RN or Expo version before installing.
+Check the exact [bare React Native](/react-native/environment-support#bare-react-native) or [Expo CNG](/react-native/environment-support#expo-cng) combination before installing. The tables record Debug builds and separately list any runtime checks.
 
 Install the package at the root of your React Native project with [npm](https://www.npmjs.com/) or [Yarn](https://yarnpkg.com/):
 
@@ -94,7 +94,7 @@ This patches your `.pbxproj` and `Podfile` automatically and generates a `Notify
 
 ### Expo Support
 
-Use a custom native development build for Expo CNG or integrate NotifyKit into your existing Expo native project. Expo Go cannot load NotifyKit's native module. See [Environment Support](/react-native/environment-support#expo-validation-history) for the scope of Expo validation.
+Use a custom native development build for Expo CNG or integrate NotifyKit into your existing Expo native project. Expo Go cannot load NotifyKit's native module. See the [Expo CNG build matrix](/react-native/environment-support#expo-cng) for the tested SDK and React Native pairings.
 
 For Android local scheduled triggers, Expo CNG/prebuild projects receive NotifyKit's library
 manifest entries through the normal Android manifest merge. That includes

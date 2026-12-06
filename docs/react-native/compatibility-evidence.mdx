@@ -1,0 +1,75 @@
+---
+title: Compatibility Evidence
+description: Immutable source checksums and toolchains for NotifyKit 10.10.2 consumer screening.
+---
+
+The [Environment Support matrix](/react-native/environment-support#published-10102-build-matrix) summarizes the recorded rows. All four source runs are dated 6 December 2026 in Europe/Rome. The checkout baseline was clean `main` at `438b246b58e1a800311e47287b296b850858eab7` with 0/0 upstream divergence. The release tag `v10.10.2` peels to `df90fe46e7a6cbdc4e7a97df662bc26f9892906d`. The builds used the published npm artifact. [Registry manifest](https://registry.npmjs.org/react-native-notify-kit/10.10.2) · [Release](https://github.com/marcocrupi/react-native-notify-kit/releases/tag/v10.10.2)
+
+| Published package digest | Value                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| SHA-256                  | `8f7492ae6ce916fc59775f001f86ce3b24e61a6fdc887bf97b867b32c0473b76`                                |
+| npm SHA-512 SRI          | `sha512-9N/+1Z76tYcX/X2W6e/KBB37dYQjggpZLgGzpWhEVV0RABU3CiqppsN8Ef/PHRSrv7Yz4X7hOvrZqiLaIWdm+Q==` |
+
+## Source receipts
+
+These SHA-256 values identify the original reports and replay inputs. The bare and Expo qualification kits matched their checksum manifests. Both pilot manifests verified, covering the archived fixture, registry tarballs, build artifacts and fixture files. All 190 PRESS witness manifest entries verified.
+
+| Run                              | Source receipt          | SHA-256                                                            |
+| -------------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| Bare matrix, 13:17–13:48 CET     | Final report            | `c52aceeaddf0134c9ba643fdc19383a7c16aa80c46901308f7c5d99235c90502` |
+| Bare matrix                      | Machine-readable matrix | `5ddafe192a33c8d000e7ea8e93d423e1b7b5e588b17668cedbc254ff5621fb91` |
+| Bare matrix                      | Qualification kit       | `ac68395e3bd1dd39944348802564946f28a92163353faab3b4e1e3a564fcf3be` |
+| Expo CNG, 13:57–14:07 CET        | Final report            | `0698db8fd45b698a9d0f7f2a135dc7a7c42a06833e1fb17713bbe06e73aa289f` |
+| Expo CNG                         | Machine-readable matrix | `76df7f328297a650091f4c56875fd49ea39d8ffc1fa70a2dce332f144c5a17d1` |
+| Expo CNG                         | Qualification kit       | `2bed1d3775da321cf7c35b82318a9ebf768b9be27a4075f7d564d76b204cc884` |
+| RN 0.88.1 pilot, 12:10–12:26 CET | Final report            | `3df88321fd30970150c43a5cbf9bf6d3c3c50ab482fc04c47c6c329c2f245d9b` |
+| RN 0.88.1 pilot                  | Archived fixture inputs | `031bac58d41c8e088ae1b0f2a75d2658f3a29ee0c133e7a33457ebbec61671e6` |
+| Cold body PRESS witness          | Final report            | `9a8455391af85e140088efb49dec2b0cbce6b509ef0e7d6873740bc1c5ae896b` |
+
+## Recorded toolchains
+
+The bare and Expo runs used macOS 26.6.2 arm64, Node 24.22.2, npm 11.19.1, Temurin 17.0.17, CMake 3.22.1 and stock Gradle wrappers. The iOS builds used Ruby 3.3.6, Xcode 27.0 (27A266a) and iPhoneSimulator SDK 27.0. Bare used Bundler 4.0.10 and CocoaPods 1.15.2 through the stock Gemfile. Expo used CocoaPods 1.16.2. Both used the default New Architecture and Hermes. Android built all four template ABIs in the historical matrix.
+
+| RN or Expo package | React / CLI / TypeScript / Metro  | Gradle / AGP / Kotlin    | Compile → target / build tools / NDK | Hermes Android and iOS |
+| ------------------ | --------------------------------- | ------------------------ | ------------------------------------ | ---------------------- |
+| RN 0.76.9          | 18.3.1 / 15.0.1 / 5.0.4 / 0.81.5  | 8.10.2 / 8.6.0 / 1.9.25  | 35 → 34 / 35.0.0 / 26.1.10909125     | 0.76.9                 |
+| RN 0.77.3          | 18.3.1 / 15.0.1 / 5.0.4 / 0.81.5  | 8.10.2 / 8.7.2 / 2.0.21  | 35 → 34 / 35.0.0 / 27.1.12297006     | 0.77.3                 |
+| RN 0.78.3          | 19.0.0 / 15.0.1 / 5.0.4 / 0.81.5  | 8.12 / 8.8.0 / 2.0.21    | 35 → 35 / 35.0.0 / 27.1.12297006     | 0.78.3                 |
+| RN 0.79.7          | 19.0.0 / 18.0.0 / 5.0.4 / 0.82.5  | 8.13 / 8.8.2 / 2.0.21    | 35 → 35 / 35.0.0 / 27.1.12297006     | 0.79.7                 |
+| RN 0.80.3          | 19.1.0 / 19.1.2 / 5.0.4 / 0.82.5  | 8.14.1 / 8.9.2 / 2.1.20  | 35 → 35 / 35.0.0 / 27.1.12297006     | 0.80.3                 |
+| RN 0.81.6          | 19.1.4 / 20.0.0 / 5.9.3 / 0.83.8  | 8.14.3 / 8.11.0 / 2.1.20 | 36 → 36 / 36.0.0 / 27.1.12297006     | 0.81.6                 |
+| RN 0.82.1          | 19.1.1 / 20.0.0 / 5.9.3 / 0.83.8  | 9.0.0 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 0.82.1                 |
+| RN 0.83.10         | 19.2.0 / 20.0.0 / 5.9.3 / 0.83.8  | 9.0.0 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 0.14.1                 |
+| RN 0.84.1          | 19.2.3 / 20.1.0 / 5.9.3 / 0.83.8  | 9.0.0 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 250829098.0.9          |
+| RN 0.85.3          | 19.2.3 / 20.1.0 / 5.9.3 / 0.84.6  | 9.3.1 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 250829098.0.10         |
+| RN 0.86.3          | 19.2.3 / 20.1.0 / 5.9.3 / 0.84.6  | 9.3.1 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 250829098.0.17         |
+| RN 0.87.1          | 19.2.3 / 20.2.0 / 6.0.3 / 0.87.3  | 9.4.1 / 9.2.1 / 2.2.0    | 37 → 36 / 37.0.0 / 27.1.12297006     | 250829098.0.17         |
+| RN 0.88.1 (pilot)  | 19.3.0 / 20.2.0 / 6.0.3 / 0.87.3  | 9.4.1 / 9.2.1 / 2.2.0    | 37 → 36 / 37.0.0 / 27.1.12297006     | 260318099.0.5          |
+| Expo 57.0.34       | 19.2.3 / 57.0.35 / 6.0.3 / 0.84.5 | 9.3.1 / 8.12.0 / 2.1.20  | 36 → 36 / 36.0.0 / 27.1.12297006     | 250829098.0.17         |
+| Expo 58.1.1        | 19.3.0 / 58.1.23 / 6.0.3 / 0.88.1 | 9.4.1 / 9.2.1 / 2.2.10   | 37 → 36 / 37.0.0 / 27.1.12297006     | 260318099.0.5          |
+
+## RN 0.88.1 pilot and PRESS witness
+
+The pilot used an Android API 35 arm64 emulator and iOS 27 simulator. Release bundled Hermes bytecode. Android Release used the default template with minification disabled.
+
+| Pilot gate                                                                  | Android Debug | Android Release | iOS Debug    | iOS Release  |
+| --------------------------------------------------------------------------- | ------------- | --------------- | ------------ | ------------ |
+| Package identity, one RN, exports, autolinking, Codegen and linkage         | PASS          | PASS            | PASS         | PASS         |
+| Original strict declarations                                                | FAIL          | FAIL            | FAIL         | FAIL         |
+| Native build and launch                                                     | PASS          | PASS            | PASS         | PASS         |
+| Cold startup, early listeners, TurboModule, permission and channel/category | PASS          | PASS            | PASS         | PASS         |
+| Local display/read/cancel and timestamp create/read/fire/cancel             | PASS          | PASS            | PASS         | PASS         |
+| Foreground DELIVERED and PRESS, background delivery and PRESS               | PASS          | PASS            | PASS         | PASS         |
+| Background ACTION_PRESS                                                     | PASS          | PASS            | PASS         | BLOCKED      |
+| Cold tap opens app and initial result is consumed once                      | PASS          | PASS            | PASS         | PASS         |
+| Cold PRESS background routing                                               | FAIL          | FAIL            | FAIL         | FAIL         |
+| Android force-stop comparison                                               | PASS          | PASS            | Inapplicable | Inapplicable |
+
+The pilot's six strict diagnostics matched the pristine control across 859 identical shared lock entries. The bare matrix's RN 0.80.3 diagnostic likewise matched across 900 shared entries. On Android the pilot observed the inexact-alarm fallback with exact-alarm permission ungranted. iOS Release ACTION_PRESS was visible but the driver did not tap it.
+
+| Debug timing witness | Active body tap             | Warm body tap                     | Cold body tap                     |
+| -------------------- | --------------------------- | --------------------------------- | --------------------------------- |
+| Android API 35       | BLOCKED · valid tap NOT_RUN | PASS · foreground 0, background 1 | PASS · foreground 1, background 0 |
+| iOS 27               | BLOCKED · valid tap NOT_RUN | PASS · foreground 0, background 1 | PASS · foreground 1, background 0 |
+
+Warm and cold witness PASS entries refer to observation of the event and the one-shot initial result. The cold background-routing expectation from the pilot remains FAIL. Both active attempts lacked a valid tap and related event receipts. Attribution of the behavior to RN 0.88.1 and the effect of instrumentation on native timing remain INCONCLUSIVE. Release, earlier RN, physical devices, FCM and CI were NOT_RUN in this witness.
