@@ -129,10 +129,10 @@ Build the app once and confirm it still compiles with the NSE target selected.
 
 ### Alternative: Swift Package Manager
 
-Steps 2 and 3 can use Swift Package Manager instead of CocoaPods for the extension target. The app target keeps the `RNNotifee` pod from autolinking.
+Steps 2 and 3 can use Swift Package Manager instead of CocoaPods for the extension target. The app target gets `RNNotifee` from autolinking either way: as a pod, or, with React Native 0.88+ in Swift Package Manager mode, through the `Package.swift` React Native generates from `RNNotifee.podspec`.
 
 1. Xcode → **File → Add Package Dependencies…**, enter `https://github.com/marcocrupi/react-native-notify-kit` and pick the version matching your npm package.
-2. Add the `RNNotifeeCore` product to the NSE target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through the `RNNotifee` pod, and linking both causes duplicate symbols.
+2. Add the `RNNotifeeCore` product to the NSE target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through `RNNotifee`, and linking both causes duplicate symbols.
 3. Leave `$NotifeeExtension` unset and do not add the `RNNotifeeCore` pod to the NSE target.
 4. Call the helper from Swift:
 

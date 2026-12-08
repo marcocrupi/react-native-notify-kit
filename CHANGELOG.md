@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **iOS**: Swift Package Manager support for Notification Service Extensions. A root `Package.swift` exposes the `RNNotifeeCore` (extension helper) and `NotifeeCore` products; the React Native module stays on CocoaPods.
+- **iOS**: Swift Package Manager support for Notification Service Extensions. A root `Package.swift` exposes the `RNNotifeeCore` (extension helper) and `NotifeeCore` products. The React Native module keeps coming from autolinking: a pod, or React Native 0.88+'s generated Swift package in SPM mode.
 
 ## [10.10.2] - 2026-11-30
 

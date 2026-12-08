@@ -29,7 +29,7 @@ let package = Package(
         .linkedFramework("Intents"),
       ]
     ),
-    // Only the extension helper: the TurboModule in ios/RNNotifee needs React headers and stays on CocoaPods.
+    // Only the extension helper: apps get the TurboModule in ios/RNNotifee through React Native autolinking.
     .target(
       name: "RNNotifeeCore",
       dependencies: ["NotifeeCore"],

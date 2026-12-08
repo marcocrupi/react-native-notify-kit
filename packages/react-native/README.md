@@ -476,10 +476,12 @@ For bare React Native projects with non-standard iOS paths or heavily-customized
 
 ### Swift Package Manager
 
-The extension side can be added with Swift Package Manager instead of CocoaPods. The React Native module itself (`RNNotifee`) still installs through CocoaPods and autolinking.
+The React Native module (`RNNotifee`, in your app target) is installed by autolinking: as a CocoaPods pod, or, with React Native 0.88+ in Swift Package Manager mode, through the `Package.swift` that React Native generates from `RNNotifee.podspec`. No extra setup is needed for it.
+
+The Notification Service Extension is not covered by autolinking. To add it with Swift Package Manager instead of CocoaPods:
 
 1. In Xcode: **File > Add Package Dependencies…**, enter `https://github.com/marcocrupi/react-native-notify-kit`, and pick the version matching your npm package.
-2. Add the `RNNotifeeCore` product to your Notification Service Extension target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through the `RNNotifee` pod, and linking both causes duplicate symbols. Leave `$NotifeeExtension` unset and do not add the `RNNotifeeCore` pod to the extension target.
+2. Add the `RNNotifeeCore` product to your Notification Service Extension target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through `RNNotifee`, and linking both causes duplicate symbols. Leave `$NotifeeExtension` unset and do not add the `RNNotifeeCore` pod to the extension target.
 3. Import the module and call the helper:
 
    ```swift

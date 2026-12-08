@@ -55,7 +55,9 @@ Podfile flags (set in consuming app's Podfile):
 
 ### Swift Package Manager
 
-The root `Package.swift` exposes two products for Notification Service Extension targets. The TurboModule (`RNNotifee`) stays on CocoaPods because it needs React headers.
+The root `Package.swift` exposes two products for Notification Service Extension targets. The TurboModule (`RNNotifee`) is not in it: apps get it from autolinking, as a pod or, in React Native 0.88+ SPM mode, from a `Package.swift` React Native generates out of `RNNotifee.podspec`. Keep `RNNotifee.podspec` evaluable by `pod ipc spec`, since that generator reads it.
+
+Never ship this `Package.swift` inside the npm package (root or `ios/`): React Native's SPM autolinker would treat it as the library's own manifest and stop generating `RNNotifee`, so apps would lose the TurboModule.
 
 - `NotifeeCore` — built straight from `ios/NotifeeCore/` (no copy step)
 - `RNNotifeeCore` — `packages/react-native/ios/RNNotifee/NotifeeExtensionHelper.m` only, depending on `NotifeeCore`; same module name as the pod, so `import RNNotifeeCore` works either way
