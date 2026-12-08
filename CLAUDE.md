@@ -110,6 +110,7 @@ After modifying native core code, you MUST rebuild before testing:
 - **iOS**: `yarn build:core:ios` (copies sources to `packages/react-native/ios/NotifeeCore/`)
   - For live development: set `$NotifeeCoreFromSources=true` in consuming app's Podfile
   - For Notification Service Extension: set `$NotifeeExtension=true` in Podfile (uses `RNNotifeeCore` pod)
+  - Swift Package Manager (`Package.swift`) builds from `ios/NotifeeCore/` directly and needs no copy step; see `ios/CLAUDE.md`
 
 ## Platform Requirements
 

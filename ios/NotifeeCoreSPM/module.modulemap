@@ -1,0 +1,4 @@
+module NotifeeCore {
+  header "../NotifeeCore/NotifeeCore.h"
+  export *
+}

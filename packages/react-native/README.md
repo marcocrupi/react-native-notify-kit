@@ -474,6 +474,26 @@ For bare React Native projects with non-standard iOS paths or heavily-customized
 
 5. Run `cd ios && pod install`
 
+### Swift Package Manager
+
+The extension side can be added with Swift Package Manager instead of CocoaPods. The React Native module itself (`RNNotifee`) still installs through CocoaPods and autolinking.
+
+1. In Xcode: **File > Add Package Dependencies…**, enter `https://github.com/marcocrupi/react-native-notify-kit`, and pick the version matching your npm package.
+2. Add the `RNNotifeeCore` product to your Notification Service Extension target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through the `RNNotifee` pod, and linking both causes duplicate symbols. Leave `$NotifeeExtension` unset and do not add the `RNNotifeeCore` pod to the extension target.
+3. Import the module and call the helper:
+
+   ```swift
+   import RNNotifeeCore
+
+   NotifeeExtensionHelper.populateNotificationContent(
+     request,
+     with: bestAttemptContent,
+     withContentHandler: contentHandler
+   )
+   ```
+
+   From Objective-C, use `@import RNNotifeeCore;`.
+
 ## Server SDK
 
 `react-native-notify-kit` ships a **zero-dependency server SDK** under the `/server` subpath for building Firebase Admin-compatible FCM messages that the client `handleFcmMessage` handler consumes. Firebase Admin serializes each message to the FCM HTTP v1 request format. The SDK runs in Node.js 22+ and Firebase Cloud Functions.

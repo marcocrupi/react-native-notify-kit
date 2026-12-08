@@ -16,7 +16,11 @@
  */
 
 #import "NotifeeExtensionHelper.h"
+#if SWIFT_PACKAGE
+@import NotifeeCore;
+#else
 #import "../NotifeeCore/NotifeeCore.h"
+#endif
 
 @implementation NotifeeExtensionHelper
 

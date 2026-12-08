@@ -53,11 +53,30 @@ Podfile flags (set in consuming app's Podfile):
 - `$NotifeeCoreFromSources=true` — Link directly to `ios/NotifeeCore/` sources (bypasses copy step, use for development)
 - `$NotifeeExtension=true` — Use `RNNotifeeCore` pod for Notification Service Extension support
 
+### Swift Package Manager
+
+The root `Package.swift` exposes two products for Notification Service Extension targets. The TurboModule (`RNNotifee`) stays on CocoaPods because it needs React headers.
+
+- `NotifeeCore` — built straight from `ios/NotifeeCore/` (no copy step)
+- `RNNotifeeCore` — `packages/react-native/ios/RNNotifee/NotifeeExtensionHelper.m` only, depending on `NotifeeCore`; same module name as the pod, so `import RNNotifeeCore` works either way
+
+Each SPM module's public surface is a hand-written module map, kept outside the CocoaPods source folders so pods never pick it up:
+
+- `ios/NotifeeCoreSPM/module.modulemap` — exposes `NotifeeCore.h` only
+- `packages/react-native/ios/RNNotifeeCoreSPM/module.modulemap` — exposes `NotifeeExtensionHelper.h` only
+
+When changing the core:
+
+- A header that must be visible to SPM consumers has to be imported by `NotifeeCore.h` (or added to the module map)
+- A new folder or non-source file under `ios/` must be listed in the `NotifeeCore` target's `exclude` in `Package.swift`
+- `NotifeeExtensionHelper.m` imports the core with `@import NotifeeCore;` under `SWIFT_PACKAGE` and the relative `../NotifeeCore/NotifeeCore.h` otherwise; keep both branches
+- Verify with `xcodebuild build -scheme NotifyKit-Package -destination 'generic/platform=iOS Simulator'` from the repo root
+
 ## Configuration
 
 - **Deployment Target**: iOS 15.1+
 - **Language**: Objective-C
-- **Distribution**: Source files via CocoaPods (static framework)
+- **Distribution**: Source files via CocoaPods (static framework); Notification Service Extension products also via Swift Package Manager (`Package.swift`)
 
 ## Code Style
 

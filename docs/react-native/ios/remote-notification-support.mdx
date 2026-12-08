@@ -127,6 +127,27 @@ Build the app once and confirm it still compiles with the NSE target selected.
 
 > The CLI-generated Swift NSE also caps the `NSURLSession` request and resource timeouts at 25 s (per v9.4.0) to leave a ~5 s margin before iOS's 30 s NSE budget expires. If you use the manual Objective-C pattern above, consider setting the same cap on your own `NSURLSession` if you fetch large attachments.
 
+### Alternative: Swift Package Manager
+
+Steps 2 and 3 can use Swift Package Manager instead of CocoaPods for the extension target. The app target keeps the `RNNotifee` pod from autolinking.
+
+1. Xcode → **File → Add Package Dependencies…**, enter `https://github.com/marcocrupi/react-native-notify-kit` and pick the version matching your npm package.
+2. Add the `RNNotifeeCore` product to the NSE target only. Do not add it, or `NotifeeCore`, to the app target: the app already compiles NotifeeCore through the `RNNotifee` pod, and linking both causes duplicate symbols.
+3. Leave `$NotifeeExtension` unset and do not add the `RNNotifeeCore` pod to the NSE target.
+4. Call the helper from Swift:
+
+```swift
+import RNNotifeeCore
+
+NotifeeExtensionHelper.populateNotificationContent(
+  request,
+  with: bestAttemptContent,
+  withContentHandler: contentHandler
+)
+```
+
+From Objective-C, use `@import RNNotifeeCore;` instead of `#import "NotifeeExtensionHelper.h"`.
+
 ### 4. Choose the payload
 
 Notify Kit reads `notifee_options` from `apns.payload` (not from `aps`) and reshapes the notification before the OS displays it.
