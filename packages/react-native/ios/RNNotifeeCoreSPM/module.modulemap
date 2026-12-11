@@ -1,0 +1,4 @@
+module RNNotifeeCore {
+  header "../RNNotifee/NotifeeExtensionHelper.h"
+  export *
+}

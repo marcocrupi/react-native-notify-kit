@@ -8,6 +8,7 @@ const reactNativePaths = [
   'packages/react-native',
   'packages/cli',
   'build_ios_core.sh',
+  'Package.swift',
   'scripts/prepack-cli.sh',
   'scripts/cli-artifacts.cjs',
 ];

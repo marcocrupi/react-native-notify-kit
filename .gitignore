@@ -587,3 +587,7 @@ ios/NotifeeCore.xcworkspace
 
 # Claude Code local runtime state (PID lock, scheduled tasks, local settings)
 .claude/
+
+# Swift Package Manager
+.build/
+.swiftpm/

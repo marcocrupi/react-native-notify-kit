@@ -488,6 +488,45 @@ For bare React Native projects with non-standard iOS paths or heavily-customized
 
 5. Run `cd ios && pod install`
 
+### Swift Package Manager (Notification Service Extension)
+
+Bare React Native apps can install the Notification Service Extension through Swift Package Manager instead of CocoaPods. This is a manual setup with limits:
+
+- The app target keeps using CocoaPods. NotifyKit does not support React Native's Swift Package Manager mode for the app target. React Native 0.88 and 0.89 do not autolink NotifyKit in that mode: they need a manifest generated with `npx react-native spm scaffold`.
+- `init-nse` and the Expo config plugin only create CocoaPods extensions.
+- Swift Package Manager can only resolve release tags that contain `Package.swift`. Tags up to `v10.10.3` do not; the CHANGELOG lists the first release with Swift Package Manager support for extensions.
+- Each process must contain one NotifyKit core. The app gets it from the `RNNotifee` pod and the extension from the `RNNotifeeCore` package product. Never link `RNNotifeeCore` to the app target, and do not also install the `RNNotifeeCore` pod in the extension. Leave `$NotifeeExtension` unset: it makes CocoaPods build an `RNNotifeeCore` pod for the app, with the same module name as the package product.
+
+To set it up:
+
+1. Requirements: Xcode 15 or later, and an extension deployment target of iOS 15.1 or later.
+2. In Xcode, choose **File > Add Package Dependencies…** and enter `https://github.com/marcocrupi/react-native-notify-kit`. Set the dependency rule to **Exact Version** with the installed version of `react-native-notify-kit` (see `node_modules/react-native-notify-kit/package.json`). Version `X.Y.Z` on npm is tag `vX.Y.Z`. Pin the same exact version in `package.json`, without `^` or `~`, so that an install cannot move the app to another version.
+3. Add the `RNNotifeeCore` product to the extension target only.
+4. Call the helper from the extension:
+
+   ```swift
+   import RNNotifeeCore
+
+   NotifeeExtensionHelper.populateNotificationContent(
+     request,
+     with: bestAttemptContent,
+     withContentHandler: contentHandler
+   )
+   ```
+
+   In Objective-C, use `@import RNNotifeeCore;` instead of `#import "NotifeeExtensionHelper.h"`.
+
+5. Commit the `Package.resolved` file that Xcode writes under `xcshareddata/swiftpm/` in your `.xcworkspace`.
+6. When you upgrade `react-native-notify-kit`, set the same exact version in Xcode in the same change and run `pod install`. Otherwise the app and the extension compile different versions of the core.
+
+To migrate an existing CocoaPods extension, such as one created by `init-nse`:
+
+1. In the Podfile, remove `$NotifeeExtension = true` and the extension's `pod 'RNNotifeeCore'` line. Remove the extension's `target` block if it has no other pods.
+2. Run `cd ios && pod install` and confirm that `RNNotifeeCore` no longer appears in `Podfile.lock`. If you removed the `target` block, also confirm in Xcode that the extension target no longer links a `Pods_` framework or `libPods-` library, uses a `Pods-` base configuration or runs `[CP]` build phases.
+3. Follow the steps above. Keep the extension's service code: the Swift service from `init-nse` already imports `RNNotifeeCore`.
+
+Generators recreate the CocoaPods setup. `init-nse --force` adds the `RNNotifeeCore` pod and `$NotifeeExtension = true` back to the Podfile. In Expo projects, the config plugin's `notificationServiceExtension` option adds the same CocoaPods extension on every `npx expo prebuild`, and a regenerated `ios/` directory (`npx expo prebuild --clean`, or an EAS build of a project that does not commit `ios/`) loses a package added in Xcode. Use the config plugin's CocoaPods extension with Expo.
+
 ## Server SDK
 
 `react-native-notify-kit` ships a **zero-dependency server SDK** under the `/server` subpath for building Firebase Admin-compatible FCM messages that the client `handleFcmMessage` handler consumes. Firebase Admin serializes each message to the FCM HTTP v1 request format. The SDK runs in Node.js 22+ and Firebase Cloud Functions.

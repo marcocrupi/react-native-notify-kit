@@ -41,7 +41,8 @@ when compiled workspace outputs are needed.
 ### Test
 
 ```bash
-yarn test:build-tooling          # Workspace scheduling and release-path regression tests
+yarn test:build-tooling          # Workspace scheduling, release-path and SPM packaging regression tests
+bash scripts/test-ios-spm-nse.sh # Swift package NSE builds and fixtures (macOS + Xcode)
 yarn tests_rn:test              # Jest unit tests
 yarn tests_rn:test-watch        # Jest watch mode
 yarn tests_rn:test-coverage     # Jest with coverage
@@ -100,7 +101,7 @@ yarn smoke:ios                  # Run smoke app on iOS
 - **Platform detection**: `Platform.OS` checks via `isAndroid`, `isIOS`, `isWeb` constants in `src/utils/`.
 - **Web support**: Stub only — `NotifeeNativeModule.web.ts` returns empty modules. No web functionality implemented.
 - **Auto-linking**: Configured in `packages/react-native/react-native.config.js` (imports `io.invertase.notifee.NotifeePackage`).
-- **CI/CD**: 3 GitHub Actions workflows in `.github/workflows/` (linting, Jest, JUnit). E2E workflows from the original fork have been removed.
+- **CI/CD**: 5 GitHub Actions workflows in `.github/workflows/` (linting, Jest, JUnit, iOS Swift package NSE, scheduled React Native and Expo compatibility screening). E2E workflows from the original fork have been removed.
 
 ### Native Core Rebuild
 
@@ -110,6 +111,7 @@ After modifying native core code, you MUST rebuild before testing:
 - **iOS**: `yarn build:core:ios` (copies sources to `packages/react-native/ios/NotifeeCore/`)
   - For live development: set `$NotifeeCoreFromSources=true` in consuming app's Podfile
   - For Notification Service Extension: set `$NotifeeExtension=true` in Podfile (uses `RNNotifeeCore` pod)
+  - Swift Package Manager (`Package.swift`, Notification Service Extensions only) builds from `ios/NotifeeCore/` directly and needs no copy step; see `ios/CLAUDE.md`
 
 ## Platform Requirements
 

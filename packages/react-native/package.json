@@ -116,6 +116,7 @@
     "/android",
     "!/android/build",
     "/ios",
+    "!/ios/RNNotifeeCoreSPM",
     "/src",
     "!/src/__mocks__",
     "/dist",
