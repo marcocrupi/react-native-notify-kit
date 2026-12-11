@@ -4,8 +4,10 @@ import PackageDescription
 let package = Package(
   name: "NotifyKit",
   platforms: [.iOS("15.1")],
+  // Notification Service Extensions only. NotifeeCore is an internal target: the
+  // app target gets the core from the RNNotifee pod, and one process must not
+  // load two copies of it.
   products: [
-    .library(name: "NotifeeCore", targets: ["NotifeeCore"]),
     .library(name: "RNNotifeeCore", targets: ["RNNotifeeCore"]),
   ],
   targets: [
@@ -40,7 +42,11 @@ let package = Package(
         "RNNotifee.xcodeproj",
       ],
       sources: ["RNNotifee/NotifeeExtensionHelper.m"],
-      publicHeadersPath: "RNNotifeeCoreSPM"
+      publicHeadersPath: "RNNotifeeCoreSPM",
+      // Selects `@import NotifeeCore;` in the helper. Not SWIFT_PACKAGE: React
+      // Native's scaffolded package also defines it but compiles the core in the
+      // same target, where only the relative import works.
+      cSettings: [.define("NOTIFYKIT_SPM_NSE")]
     ),
   ]
 )

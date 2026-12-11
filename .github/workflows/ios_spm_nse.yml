@@ -1,0 +1,62 @@
+name: iOS Swift Package (NSE)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Package.swift'
+      - 'ios/**'
+      - 'packages/react-native/ios/**'
+      - 'packages/react-native/package.json'
+      - 'scripts/test-ios-spm-nse.sh'
+      - 'scripts/lib/spm-nse-fixture.rb'
+      - '.github/workflows/ios_spm_nse.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'Package.swift'
+      - 'ios/**'
+      - 'packages/react-native/ios/**'
+      - 'packages/react-native/package.json'
+      - 'scripts/test-ios-spm-nse.sh'
+      - 'scripts/lib/spm-nse-fixture.rb'
+      - '.github/workflows/ios_spm_nse.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  spm-nse:
+    name: Swift package NSE builds
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          ruby -e "require 'xcodeproj'" || gem install xcodeproj --no-document --user-install
+      - name: Build the package and the extension fixtures
+        env:
+          NOTIFYKIT_SPM_EVIDENCE: ${{ runner.temp }}/spm-nse
+        run: bash scripts/test-ios-spm-nse.sh
+      - name: Upload evidence
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: spm-nse-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/spm-nse/summary.txt
+            ${{ runner.temp }}/spm-nse/logs/
+          if-no-files-found: ignore
+          retention-days: 14

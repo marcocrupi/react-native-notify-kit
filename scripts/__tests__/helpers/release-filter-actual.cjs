@@ -29,6 +29,7 @@ function write(name, content) {
     git('config', 'commit.gpgsign', 'false');
     const initial = [
       'ios/.keep',
+      'Package.swift',
       'build_ios_core.sh',
       'packages/react-native/.keep',
       'packages/cli/.keep',
@@ -46,6 +47,12 @@ function write(name, content) {
       ['packages/cli/src/cli.ts', 'fix: CLI'],
       ['scripts/prepack-cli.sh', 'fix: prepack'],
       ['scripts/cli-artifacts.cjs', 'fix: staging'],
+      // The Swift package manifest, its module maps and the core it builds are
+      // resolved by SPM from release tags.
+      ['Package.swift', 'fix: SPM manifest'],
+      ['ios/NotifeeCoreSPM/module.modulemap', 'fix: SPM core module map'],
+      ['packages/react-native/ios/RNNotifeeCoreSPM/module.modulemap', 'fix: SPM helper module map'],
+      ['ios/NotifeeCore/NotifeeCore.m', 'fix: core'],
     ]) {
       write(name, message);
       git('add', '--', name);
@@ -67,7 +74,16 @@ function write(name, content) {
     ).map(commit => commit.message);
     assert.deepEqual(
       actual,
-      ['fix: staging', 'fix: prepack', 'fix: CLI', 'feat: product'],
+      [
+        'fix: core',
+        'fix: SPM helper module map',
+        'fix: SPM core module map',
+        'fix: SPM manifest',
+        'fix: staging',
+        'fix: prepack',
+        'fix: CLI',
+        'feat: product',
+      ],
       'Actual release parser must retain product commits when historical paths do not exist',
     );
   } finally {

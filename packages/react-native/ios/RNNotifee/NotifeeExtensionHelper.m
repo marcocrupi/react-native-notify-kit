@@ -16,7 +16,10 @@
  */
 
 #import "NotifeeExtensionHelper.h"
-#if SWIFT_PACKAGE
+// Only the RNNotifeeCore target of the repository's Package.swift defines
+// NOTIFYKIT_SPM_NSE; there NotifeeCore is a separate module. CocoaPods and React
+// Native's scaffolded Swift package compile the core next to this file.
+#if defined(NOTIFYKIT_SPM_NSE)
 @import NotifeeCore;
 #else
 #import "../NotifeeCore/NotifeeCore.h"

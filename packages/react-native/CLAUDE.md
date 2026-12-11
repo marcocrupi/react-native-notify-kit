@@ -98,6 +98,6 @@ const isIOS = Platform.OS === 'ios';
 ### iOS (`ios/RNNotifee/`)
 
 - `NotifeeApiModule.mm` — TurboModule bridge (Objective-C++, `getTurboModule:` returns `NativeNotifeeModuleSpecJSI`)
-- `NotifeeExtensionHelper.m` — Notification Service Extension support; also built by the `RNNotifeeCore` Swift package product (see `ios/CLAUDE.md`), so keep its `SWIFT_PACKAGE` import branch
+- `NotifeeExtensionHelper.m` — Notification Service Extension support; also built by the `RNNotifeeCore` Swift package product (see `ios/CLAUDE.md`), so keep its `NOTIFYKIT_SPM_NSE` import branch
 
-`ios/RNNotifeeCoreSPM/module.modulemap` defines the `RNNotifeeCore` module for Swift Package Manager. CocoaPods ignores it.
+`ios/RNNotifeeCoreSPM/module.modulemap` defines the `RNNotifeeCore` module for Swift Package Manager. CocoaPods ignores it, and `files` in `package.json` keeps it out of the npm package.

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **iOS**: Swift Package Manager support for Notification Service Extensions. A root `Package.swift` exposes the `RNNotifeeCore` (extension helper) and `NotifeeCore` products. The React Native module keeps coming from autolinking: a pod, or React Native 0.88+'s generated Swift package in SPM mode.
+- **iOS**: Notification Service Extensions can install NotifyKit through Swift Package Manager. The repository's root `Package.swift` exposes one product, `RNNotifeeCore`, resolved from the exact release tag that matches the npm version. The setup is manual: the app target stays on CocoaPods, `init-nse` and the Expo config plugin still generate CocoaPods extensions, and React Native's Swift Package Manager mode for the app target is not supported. Tags up to `v10.10.3` have no manifest. ([#103](https://github.com/marcocrupi/react-native-notify-kit/issues/103))
 
 ## [10.10.2] - 2026-11-30
 
