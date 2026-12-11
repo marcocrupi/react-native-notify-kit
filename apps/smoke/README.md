@@ -4,7 +4,7 @@ Bare React Native smoke app for `react-native-notify-kit`.
 
 ## Scope
 
-- Current target: React Native 0.85.3 with React 19.2.3.
+- Current fixture target: React Native 0.85.3 with React 19.2.3. See [Environment Support](../../docs/react-native/environment-support.mdx) for consumer requirements and recorded validation.
 - Uses `@react-native/*` tooling and `@react-native/jest-preset` 0.85.3.
 - Used to validate package resolution, autolinking, New Architecture startup, Android/iOS native builds, local notification basics, and selected runtime checks.
 - Android fixture target: `compileSdk = 36`, `targetSdk = 36`, and Gradle wrapper 9.3.1 for the React Native 0.85.3 smoke app.

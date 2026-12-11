@@ -1,0 +1,159 @@
+name: Published package compatibility
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Consumer family
+        type: choice
+        options: [bare, expo]
+        default: bare
+      rn_version:
+        description: Exact stable React Native version or latest (bare only)
+        type: string
+        default: latest
+      expo_version:
+        description: Exact Expo package version for an Expo run
+        type: string
+      expo_template_version:
+        description: Exact expo-template-blank-typescript version for an Expo run
+        type: string
+      notifykit_version:
+        description: Exact published NotifyKit version or latest
+        type: string
+        default: latest
+      force:
+        description: Run builds even when latest matches the checkpoint
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-compatibility-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  COMPAT_NODE: '24.22.2'
+  COMPAT_JAVA: '17'
+  COMPAT_RUBY: '3.3.6'
+
+jobs:
+  resolve:
+    name: Resolve npm inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      decision: ${{ steps.resolve.outputs.decision }}
+      resolved: ${{ steps.resolve.outputs.resolved }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test screening tooling
+        run: python3 -m unittest discover -s scripts/compatibility
+      - name: Check published metadata and maintainer checkpoint
+        id: resolve
+        env:
+          FAMILY: ${{ inputs.family || 'bare' }}
+          RN_VERSION: ${{ inputs.rn_version || 'latest' }}
+          KIT_VERSION: ${{ inputs.notifykit_version || 'latest' }}
+          EXPO_VERSION: ${{ inputs.expo_version }}
+          TEMPLATE_VERSION: ${{ inputs.expo_template_version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          force_flag=()
+          if [[ "$FORCE" == true ]]; then force_flag=(--force); fi
+          python3 scripts/compatibility/screen.py resolve --family="$FAMILY" --rn="$RN_VERSION" \
+            --notifykit="$KIT_VERSION" --expo="$EXPO_VERSION" --template="$TEMPLATE_VERSION" "${force_flag[@]}"
+
+  android:
+    name: Debug / Android
+    needs: resolve
+    if: needs.resolve.outputs.decision == 'SCREEN'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.COMPAT_NODE }}
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.COMPAT_JAVA }}
+      - name: Screen Android Debug consumer
+        env:
+          RESOLVED: ${{ needs.resolve.outputs.resolved }}
+        run: |
+          printf '%s\n' "$RESOLVED" > "$RUNNER_TEMP/compat-inputs.json"
+          python3 scripts/compatibility/screen.py lane android --inputs "$RUNNER_TEMP/compat-inputs.json" \
+            --work "$RUNNER_TEMP/compat-work" --diagnostics "$RUNNER_TEMP/compat-diagnostics"
+      - name: Upload Android diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: compat-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/compat-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  ios:
+    name: Debug / iOS
+    needs: resolve
+    if: needs.resolve.outputs.decision == 'SCREEN'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.COMPAT_NODE }}
+          package-manager-cache: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.COMPAT_RUBY }}
+          bundler: '4.0.10'
+      - name: Screen iOS Debug Simulator consumer
+        env:
+          RESOLVED: ${{ needs.resolve.outputs.resolved }}
+        run: |
+          printf '%s\n' "$RESOLVED" > "$RUNNER_TEMP/compat-inputs.json"
+          python3 scripts/compatibility/screen.py lane ios --inputs "$RUNNER_TEMP/compat-inputs.json" \
+            --work "$RUNNER_TEMP/compat-work" --diagnostics "$RUNNER_TEMP/compat-diagnostics"
+      - name: Upload iOS diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: compat-ios-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/compat-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  report:
+    needs: [resolve, android, ios]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Report job outcomes
+        env:
+          DECISION: ${{ needs.resolve.outputs.decision }}
+          RESOLUTION: ${{ needs.resolve.result }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result }}
+        run: python3 scripts/compatibility/screen.py report "$DECISION" "$RESOLUTION" "$ANDROID" "$IOS"

@@ -101,7 +101,7 @@ yarn smoke:ios                  # Run smoke app on iOS
 - **Platform detection**: `Platform.OS` checks via `isAndroid`, `isIOS`, `isWeb` constants in `src/utils/`.
 - **Web support**: Stub only — `NotifeeNativeModule.web.ts` returns empty modules. No web functionality implemented.
 - **Auto-linking**: Configured in `packages/react-native/react-native.config.js` (imports `io.invertase.notifee.NotifeePackage`).
-- **CI/CD**: 4 GitHub Actions workflows in `.github/workflows/` (linting, Jest, JUnit, iOS Swift package NSE). E2E workflows from the original fork have been removed.
+- **CI/CD**: 5 GitHub Actions workflows in `.github/workflows/` (linting, Jest, JUnit, iOS Swift package NSE, scheduled React Native and Expo compatibility screening). E2E workflows from the original fork have been removed.
 
 ### Native Core Rebuild
 

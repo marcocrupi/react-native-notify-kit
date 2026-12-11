@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **iOS**: Notification Service Extensions can install NotifyKit through Swift Package Manager. The repository's root `Package.swift` exposes one product, `RNNotifeeCore`, resolved from the exact release tag that matches the npm version. The setup is manual: the app target stays on CocoaPods, `init-nse` and the Expo config plugin still generate CocoaPods extensions, and React Native's Swift Package Manager mode for the app target is not supported. Tags up to `v10.10.3` have no manifest. ([#103](https://github.com/marcocrupi/react-native-notify-kit/issues/103))
 
+## [10.10.3] - 2026-12-06
+
+### Security
+
+- Updated transitive dependencies in the repository lockfiles for development and smoke tests. Yarn updates include `cross-spawn` 7.1.2, `node-forge` 1.4.4, `terser` 5.51.4, `websocket-driver` 0.8.3, `websocket-extensions` 0.3.0 and `ws` 6.2.7 on the 6.x line. The bare smoke app's Bundler lockfile now uses `addressable` 2.10.0. [#99](https://github.com/marcocrupi/react-native-notify-kit/pull/99) · [#101](https://github.com/marcocrupi/react-native-notify-kit/pull/101)
+
+### Documentation
+
+- Published the Android and iOS Debug build results for bare React Native through the 0.88.1 pilot and for Expo SDKs 57 and 58. The matrix records exact combinations, build and runtime limits, and the open cold-start `PRESS` routing result. This evidence uses the published 10.10.2 package. [Environment Support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support)
+- Clarified installation, Expo development builds, iOS notification interactions, and how to report security issues or contribute.
+
+### CI and testing
+
+- Added weekly screening for the latest stable bare React Native and published NotifyKit packages, with manual screening for pinned React Native and Expo versions. The workflow checks TypeScript, autolinking, Codegen and native linkage in Android and iOS Debug builds, and handles variations in Gradle dependency report ordering. Updated the Expo smoke fixture to SDK 57 and React Native 0.86.3. [Compatibility workflow](https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/compatibility.yml)
+
 ## [10.10.2] - 2026-11-30
 
 ### Fixed

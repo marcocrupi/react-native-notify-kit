@@ -12,18 +12,18 @@
   "dependencies": {
     "@react-native-firebase/app": "^21.14.0",
     "@react-native-firebase/messaging": "^21.14.0",
-    "expo": "~55.0.26",
-    "expo-build-properties": "55.0.13",
-    "expo-dev-client": "~55.0.32",
-    "react": "19.2.0",
-    "react-native": "0.83.6",
+    "expo": "~57.0.34",
+    "expo-build-properties": "~57.0.24",
+    "expo-dev-client": "~57.0.22",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
     "react-native-notify-kit": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
-    "typescript": "~5.9.2"
+    "typescript": "~6.0.3"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": "^20.19.4 || ^22.13.0 || ^24.3.0 || >= 25.0.0"
   }
 }

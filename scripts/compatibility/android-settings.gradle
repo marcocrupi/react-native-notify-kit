@@ -1,0 +1,17 @@
+// Read the consumer's effective Android settings without changing its build.
+if (gradle.parent == null) {
+    gradle.projectsEvaluated {
+        def app = rootProject.project(':app')
+        def android = app.extensions.getByName('android')
+        def values = [
+            gradle: gradle.gradleVersion,
+            compileSdk: android.compileSdkVersion,
+            buildTools: android.buildToolsVersion,
+            ndk: android.ndkVersion,
+            applicationId: android.defaultConfig.applicationId,
+            newArch: app.findProperty('newArchEnabled'),
+            hermes: app.findProperty('hermesEnabled')
+        ]
+        println("NOTIFYKIT_ANDROID_SETTINGS " + groovy.json.JsonOutput.toJson(values))
+    }
+}

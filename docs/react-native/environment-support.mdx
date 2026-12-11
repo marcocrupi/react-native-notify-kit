@@ -1,42 +1,114 @@
 ---
 title: Environment Support
-description: Understand how the package integrates with the various development ecosystems.
+description: React Native and Expo requirements, compatibility limits, and validation evidence for NotifyKit.
 ---
 
 ## Support Table
 
-The table below lists the current supported environments for `react-native-notify-kit` and the repository's current development target:
+NotifyKit requires React Native's **New Architecture**. The tables below record exact combinations evaluated with the published package. Maintenance prioritizes the latest stable React Native release. Compatibility depends on the consumer template, toolchain and feature in use.
 
-| Environment                                           | Supported              | Notes                                                                                                              |
-| ----------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| React Native                                          | >= 0.73.0 (peer range) | **New Architecture required.** Development target: 0.85.3; see [RN 0.88 validation](#react-native-088-validation). |
-| Android APIs                                          | Android 7.0+ (API 24)  | Library module baseline: `minSdk = 24`, `targetSdk = 35`; host compile SDK inherited with minimum/fallback 35.     |
-| iOS version                                           | 15.1+                  | Matches the `RNNotifee.podspec` platform target.                                                                   |
-| [Hermes Support](https://reactnative.dev/docs/hermes) | Yes                    | Default on modern React Native.                                                                                    |
-| Packagers                                             | Metro                  | Untested on non-standard packagers.                                                                                |
+| Environment                                                | Requirement or scope                                                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Published RN peer range                                    | `>=0.73.0` in 10.10.2. See [older template limits](#older-react-native-templates).                                        |
+| Bare development fixture                                   | React Native 0.85.3.                                                                                                      |
+| Earliest tested bare patch with both Debug builds verified | React Native 0.83.10. Its iOS simulator launch failed, and the overall minimum React Native version remains undetermined. |
+| Android                                                    | Library runtime floor is Android 7.0 (API 24). Consumer compile SDK is at least 35.                                       |
+| iOS                                                        | Both NotifyKit podspecs require iOS 15.1 or later. RN or Expo can require a higher target.                                |
+| JavaScript engine and bundler                              | The test fixtures used their default Hermes and Metro. Alternate engines and bundlers are unqualified.                    |
+
+## Published 10.10.2 build matrix
+
+These observations were recorded on **6 December 2026** using [`react-native-notify-kit@10.10.2`](https://www.npmjs.com/package/react-native-notify-kit/v/10.10.2). The npm tarball SHA-256 is `8f7492ae6ce916fc59775f001f86ce3b24e61a6fdc887bf97b867b32c0473b76`. Both screenings verified registry integrity and compared all 404 published regular files with the installed package. The [evidence record](/react-native/compatibility-evidence) lists the source checksums, exact toolchains and pilot gates.
+
+**BUILD_VERIFIED** covers the named Debug consumer with native autolinking, generated Codegen and linked implementation in the final APK or iOS Simulator app. **BUILD_FAILED** means a native build failed. **BLOCKED** identifies a toolchain or evidence prerequisite that prevented a gate from completing. **NOT_RUN** identifies an unexecuted check. Runtime observations have their own results.
+
+### Bare React Native
+
+Each row used the official community template of the same patch version and one installed React Native copy. Public imports resolved in the TypeScript and stock Metro checks. The TypeScript attribution column uses the template's settings or the pilot's explicit pristine comparison, as indicated.
+
+| React Native   | Consumer TypeScript                          | Android Debug                      | iOS Simulator Debug      |
+| -------------- | -------------------------------------------- | ---------------------------------- | ------------------------ |
+| 0.76.9         | PASS                                         | BUILD_FAILED · stock Kotlin 1.9.25 | BLOCKED · fmt / Xcode 27 |
+| 0.77.3         | PASS                                         | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.78.3         | PASS                                         | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.79.7         | PASS                                         | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.80.3         | PASS attribution · 1 upstream diagnostic     | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.81.6         | PASS                                         | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.82.1         | PASS                                         | BUILD_VERIFIED                     | BLOCKED · fmt / Xcode 27 |
+| 0.83.10        | PASS                                         | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+| 0.84.1         | PASS                                         | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+| 0.85.3         | PASS                                         | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+| 0.86.3         | PASS                                         | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+| 0.87.1         | PASS                                         | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+| 0.88.1 (pilot) | PASS attribution · original strict gate FAIL | BUILD_VERIFIED                     | BUILD_VERIFIED           |
+
+- **TypeScript attribution.** On 0.80.3 the pristine template reproduced the same TS2786 diagnostic for `NewAppScreen`. On 0.88.1 the original strict check with `skipLibCheck: false` reported six diagnostics in RN and Safe Area declarations. The pristine template reproduced all six on equivalent shared locks. The strict gate retains its FAIL result.
+- **Virtual-device smoke.** On 0.83.10 Android, TurboModule lookup and immediate display, matching ID readback and cancellation passed. On 0.85.3 Android, TurboModule lookup passed and the round trip was INCOMPLETE after a JS validation error during display. On 0.83.10 and 0.85.3 iOS, UIKit's scene-lifecycle check trapped on launch under iOS 27. The smoke was INCOMPLETE and local notification execution was NOT_RUN. The 0.88.1 pilot passed Debug local display/read/cancel on both platforms. Additional build-only rows have runtime NOT_RUN.
+
+### Expo CNG
+
+Each row used its named blank TypeScript template and the embedded native template from the exact published Expo package. Locked install, consumer TypeScript, clean prebuild and autolinking passed. A separate config loaded the published package's plugin entry point on each SDK.
+
+| Expo package | React Native | Blank TypeScript template | Android Debug  | iOS Simulator Debug | Virtual-device local smoke |
+| ------------ | ------------ | ------------------------- | -------------- | ------------------- | -------------------------- |
+| 57.0.34      | 0.86.3       | 57.0.36                   | BUILD_VERIFIED | BUILD_VERIFIED      | NOT_RUN                    |
+| 58.1.1       | 0.88.1       | 58.0.37                   | BUILD_VERIFIED | BUILD_VERIFIED      | PASS on both platforms     |
+
+Expo 58 smoke covered TurboModule lookup, immediate display, matching ID readback and cancellation on an Android API 35 emulator and iOS 27 simulator. The base builds used autolinking. EAS hosting, physical devices, tap routing, optional NSE, FCM and FGS were outside this screening. [Expo development builds](https://docs.expo.dev/develop/development-builds/introduction/)
+
+## Older React Native templates
+
+**NotifyKit 10.10.2 cannot build on Android with RN 0.73.** Its Kotlin `NotifeePackage` extends `BaseReactPackage`, which is absent from RN 0.73 and first shipped in RN 0.74. The published peer range still admits RN 0.73 during package resolution. [Published 10.10.2 npm manifest](https://registry.npmjs.org/react-native-notify-kit/10.10.2) · [RN 0.74.0 Android source](https://github.com/react/react-native/blob/v0.74.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/BaseReactPackage.java)
+
+The stock templates checked for RN 0.73–0.75 (0.73.0, 0.73.11, 0.74.7 and 0.75.5) use Android compile SDK 34, AGP below 8.6.0 and an iOS deployment target of 13.4. Those defaults fall below NotifyKit's build requirements on both platforms. These findings apply to the stock configurations checked. [RN 0.73 release notes](https://reactnative.dev/blog/2023/12/06/0.73-debugging-improvements-stable-symlinks) · [RN 0.76 release notes](https://reactnative.dev/blog/2024/10/23/release-0.76-new-architecture)
+
+RN 0.76.9 Android failed in `:react-native-notify-kit:compileDebugKotlin`. Its stock Kotlin 1.9.25 compiler encountered Kotlin 2.1.0 metadata from the WorkManager 2.11.1, Room 2.8.4 and SQLite 2.6.2 dependency graph. The seven iOS patches from 0.76.9 through 0.82.1 listed above were BLOCKED by a `consteval` compilation error in RN's stock `fmt` 11.0.2 with Xcode 27. The recordings used the templates' original settings.
 
 ## Additional Requirements
 
-- **Xcode**: 14.3 or higher (required by iOS 15.1 deployment target + modern React Native).
-- **Java**: JDK 17+ for Android builds. JDK 17 and JDK 21 are validated baselines. Newer JDKs may work when supported by the consumer Android toolchain. JDK 8 and 11 are **not** supported.
-- **Android Gradle Plugin**: API 35 and WorkManager 2.11.1 require at least 8.6.0; higher compile SDKs and React Native versions can require newer AGP.
-- **Gradle**: select the version supported by the chosen AGP and React Native template. AGP 8.6 requires at least Gradle 8.7; Gradle 8.x is not a universal requirement.
-- **Node**: >= 22 (matches the repository's toolchain).
-- **Yarn**: 4.6.0 (matches the repository's package manager).
+- **New Architecture.** RN 0.76 enabled it by default. From RN 0.82 it is the only architecture. For Expo, use the New Architecture settings for your SDK. [RN 0.76](https://reactnative.dev/blog/2024/10/23/release-0.76-new-architecture) · [RN 0.82](https://reactnative.dev/blog/2025/10/08/react-native-0.82) · [Expo architecture guide](https://docs.expo.dev/guides/new-architecture/)
+- **Android.** Use a JDK supported by your RN or Expo build toolchain, with JDK 17 as the library minimum. The checks below used JDK 17 and 21 in their stated configurations. API 35 and WorkManager 2.11.1 require AGP 8.6.0 or later. AGP 8.6 requires Gradle 8.7 or later. Higher SDKs can require newer tools. [Android tooling compatibility](https://developer.android.com/build/releases/about-agp)
+- **Bare iOS.** Select Xcode for the app's RN release. RN 0.81 raised its minimum to Xcode 16.1, which is also the upstream minimum for RN 0.85.3 and 0.88.1. Apps built with the iOS 27 SDK require the UIKit scene lifecycle to launch on iOS 27. The RN 0.88 community template adopts it. [RN 0.81](https://reactnative.dev/blog/2025/08/12/react-native-0.81) · [RN 0.88](https://reactnative.dev/blog/2026/10/19/react-native-0.88) · [Apple UIKit guidance](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle)
+- **Expo.** Follow the requirements for your exact SDK and build image. For example, SDK 57 uses RN 0.86 and Android compile SDK 36. SDK 58 uses RN 0.88 and compile SDK 37. The Expo SDK reference lists iOS 16.4+ and Xcode 26.4+ for both. [Expo SDK reference](https://docs.expo.dev/versions/latest/) · [EAS build images](https://docs.expo.dev/build-reference/infrastructure/)
+- **Node and package manager.** Use the engine range and tooling for your RN or Expo version. For example, RN 0.88.1 declares Node `^22.13.0 || ^24.3.0 || >=26.0.0`. Yarn 4.6.0 is pinned for the NotifyKit repository. [RN 0.88.1 manifest](https://github.com/react/react-native/blob/v0.88.1/packages/react-native/package.json)
 
 ## Android Baselines and Validation Targets
 
 - **Library/module baseline**: `minSdk = 24`, `targetSdk = 35`, Java/Kotlin JVM target 17. `compileSdk` is the higher of 35 and a usable `rootProject.ext.compileSdkVersion`; SDK 37 is not required. The library does not change host SDK properties. It explicitly keeps `aarMetadata.minCompileSdk = 35` so AGP 9 does not raise the AAR consumer minimum to the inherited compile SDK; dependencies may impose their own minimums.
 - **Configuration convention**: positive integer API levels, equivalent decimal strings and stable `android-N` identifiers are accepted within the 32-bit integer range. Missing property: fallback 35. Present but unusable property: fallback 35 with a warning. Fractions, booleans, null, overflow and previews are rejected. Hosts using only the app DSL, version catalogs or convention plugins must expose the root extra property before library evaluation to select a higher SDK. Build/toolchain/SDK errors are not swallowed.
 - **Toolchain selection**: API 35 requires AGP 8.6.0 or newer; API 36 requires 8.9.1 or newer; API 37 requires 9.1.1 or newer. Follow the [official AGP/SDK and AGP/Gradle tables](https://developer.android.com/build/releases/about-agp) plus your React Native and dependency requirements.
-- **Current bare smoke target**: React Native 0.85.3, app `compileSdk = 36`, app `targetSdk = 36`, Gradle wrapper 9.3.1; AGP 8.12.0 is provided by the installed RN Gradle plugin. These fixture values do not establish compatibility for every consumer. Separate RN 0.88 validation is described below.
+- **Current bare smoke target**: React Native 0.85.3, app `compileSdk = 36`, app `targetSdk = 36`, Gradle wrapper 9.3.1; AGP 8.12.0 is provided by the installed RN Gradle plugin. The [bare build matrix](#bare-react-native) records additional exact combinations.
 - **Standalone limitation**: the legacy classpath now declares AGP 8.6.0, but the library folder alone lacks the plugin/consumer wiring needed for a complete standalone build. Standalone support is not claimed; use a configured React Native consumer.
 
 ## React Native 0.88 Validation
 
-TypeScript builds, consumer type checks and client tests passed with React Native 0.85.3 and 0.88.0. The Server SDK tests also passed. Android native tests passed with RN 0.85.3/JDK 17 and RN 0.88/JDK 21.
+- **TypeScript and Android host tests.** TypeScript builds, consumer type checks and client tests passed with RN 0.85.3 and 0.88.0. Server SDK tests also passed. Android native tests passed with RN 0.85.3/JDK 17 and RN 0.88/JDK 21. [10.9.0 release notes](/react-native/release-notes)
+- **Android device checks.** An RN 0.88/SDK 37 Android build and selected notification APIs were verified on a Pixel running Android 17/API 37 before the final asset-validator changes. Those changes have host-only regression coverage. FCM, foreground-service recovery and consumer-specific native modules remain unqualified in that setup. [10.9.0 release notes](/react-native/release-notes)
+- **iOS one-off timestamp triggers.** For the 10.10.2 fix, the packed PR #98 candidate passed Release arm64 build, launch and simulator trigger API checks with RN 0.88.1 and Xcode 27.0. Three one-off notifications were delivered on an iPhone 16e running iOS 27.2.1 with the app closed at delivery, including two time-zone changes. The device run covered the one-off trigger fix. [PR #98](https://github.com/marcocrupi/react-native-notify-kit/pull/98) · [10.10.2 release](https://github.com/marcocrupi/react-native-notify-kit/releases/tag/v10.10.2)
 
-An RN 0.88/SDK 37 Android build and selected notification APIs were verified on a Pixel running Android 17/API 37 before the final asset-validator changes; those final changes have host regression coverage, not a new device qualification. These checks do not establish full support for every RN 0.88 feature. FCM, foreground-service recovery and consumer-specific native modules are not fully qualified in that setup.
+- **Published 10.10.2 pilot.** Android and iOS Debug and Release native builds and local notification checks passed on virtual devices. The Android Release fixture used its default unminified build. The original **cold `PRESS` background routing gate failed in all four lanes**. The tap reopened the app, emitted one foreground `PRESS` and returned the matching ID followed by `null` from two initial reads. iOS Release background `ACTION_PRESS` was BLOCKED because the UI driver never issued the tap.
+- **Deferred cold routing.** The instrumented Debug follow-up on both platforms reproduced warm background and cold foreground routing. Both active body-tap lanes remained BLOCKED, with valid tap cases NOT_RUN. This observation leaves the routing contract open. [Pilot and timing evidence](/react-native/compatibility-evidence#rn-0881-pilot-and-press-witness)
+
+Full runtime qualification of the published package on RN 0.88.1 remains open on both platforms.
+
+## Expo validation history
+
+The repository's Expo development fixture uses Expo 57.0.34 and RN 0.86.3. The [Expo CNG build matrix](#expo-cng) records the separate 10.10.2 base screening. The 10.4.0 Expo CNG runtime and FCM checks used SDK 55 and RN 0.83.6. They covered selected development-build scenarios, including Android data-only delivery and tap routing, iOS foreground FCM, and NSE processing. The SDK 55 results apply to the historical fixture. See the [FCM validation limits](/fcm-mode#known-limitations) for the recorded coverage.
+
+## Compatibility screening workflow
+
+The workflow checks npm metadata for the latest stable React Native, its matching bare template and the latest published NotifyKit each week. Bare runs with both selectors set to `latest` report **SKIPPED** when the resolved versions, tarball URLs, integrity values and tooling fingerprint match the maintainer-approved checkpoint and screening is unforced. Changed inputs or a missing or unreadable checkpoint trigger Android and iOS Debug screening. Each run uses the committed checkpoint without reusing earlier run receipts. [GitHub Actions workflow](https://github.com/marcocrupi/react-native-notify-kit/actions/workflows/compatibility.yml)
+
+Manual runs can use the latest stable inputs, pin a bare or Expo combination, or force screening. Pinned bare and Expo runs always request builds. Screening covers installation, TypeScript attribution, autolinking, Codegen and binary linkage. [Screening and checkpoint instructions](https://github.com/marcocrupi/react-native-notify-kit/tree/main/scripts/compatibility)
+
+### Hosted Debug validation of published 10.10.2
+
+| Consumer | Screening tooling | Android Debug | iOS Simulator Debug | GitHub Actions |
+| -------- | ----------------- | ------------- | ------------------- | -------------- |
+| Bare RN 0.88.1 and community template 0.88.1 | Initial revision `b657143c` | BUILD_VERIFIED | BUILD_VERIFIED | [Run 47691547224](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47691547224) |
+| Expo 58.1.1, RN 0.88.1 and blank TypeScript template 58.0.37 | Corrected revision `3336f65c` | BUILD_VERIFIED | BUILD_VERIFIED | [Run 47694486379](https://github.com/marcocrupi/react-native-notify-kit/actions/runs/47694486379) |
+
+Revision `3336f65c` handles different Gradle dependency report ordering in the Android screening tool. The hosted runs cover Debug builds and linkage. Runtime and Release qualification are outside the workflow's scope. Checkpoint approval and hosted verification of the **SKIPPED** path are pending.
 
 ## Android Unit Test Toolchain
 

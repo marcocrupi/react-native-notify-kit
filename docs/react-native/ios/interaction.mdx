@@ -26,14 +26,9 @@ If your application has been freshly launched via a notification press, it will 
 
 ### Foreground vs background routing
 
-PRESS events are routed to the handler that matches the app state at the moment of the tap:
+Foreground taps are handled by `onForegroundEvent`. On 10.10.2 with RN 0.88.1, notification taps while the app was still running in the background emitted `PRESS` through `onBackgroundEvent`. Taps that reopened a process-dead app emitted one foreground `PRESS` and made the matching initial notification available once. The pilot's expected cold background route failed, and that contract remains open. [Pilot and timing evidence](/react-native/environment-support#react-native-088-validation)
 
-- Foreground tap → `onForegroundEvent`
-- Background / killed tap → `onBackgroundEvent`
-
-On iOS the background-routing path relies on `UIApplication.applicationState` being read correctly at tap time. If you see background taps landing in `onForegroundEvent`, make sure you are on at least **v9.2.1** — earlier fork versions had a subtle bug (`dispatch_after` delay + wrong `UIApplicationStateBackground` check + off-main-thread state read) that caused the routing to always pick foreground. Events emitted in the ~1 second window between the iOS `Inactive` state and the app becoming `Active` can still be routed to the background handler intentionally; guard state-dependent handler logic with `AppState.currentState` if strict foreground delivery matters.
-
-This background-routing behavior is what users in upstream [invertase/notifee#1155](https://github.com/invertase/notifee/issues/1155) experience — a tap from background lands in `onBackgroundEvent`, not `onForegroundEvent`. It is intentional and correct post-v9.2.1; register both handlers if you need to observe taps in every app state.
+Register both handlers when handling taps across app states.
 
 ## Notification Delivery Events
 
