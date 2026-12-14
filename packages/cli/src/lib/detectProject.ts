@@ -69,46 +69,54 @@ function readParentTarget(pbxprojPath: string): {
   proj.parseSync();
 
   const targets = proj.pbxNativeTargetSection();
-  let targetName = 'MyApp';
+  const applications = Object.entries(targets).filter(
+    ([, value]) =>
+      typeof value === 'object' &&
+      value &&
+      String((value as Record<string, unknown>).productType).includes('application'),
+  );
+  // Embedding uses the first target. The dependency writer also considers
+  // application subtypes, so an App Clip must not become a second candidate.
+  const first = proj.getFirstTarget();
+  if (
+    applications.length !== 1 ||
+    applications[0][0] !== first.uuid ||
+    String(first.firstTarget.productType).replace(/"/g, '') !== 'com.apple.product-type.application'
+  ) {
+    throw new Error(
+      'Expected one application as the first Xcode target. Configure the NSE manually.',
+    );
+  }
+  const target = applications[0][1] as Record<string, unknown>;
+  if (!Array.isArray(target.dependencies) || !Array.isArray(target.buildPhases)) {
+    throw new Error('Missing host dependencies or build phases. Configure the NSE manually.');
+  }
+  const targetName = String(target.name ?? '').replace(/"/g, '');
+  if (!targetName) throw new Error('Missing Xcode host name. Configure the NSE manually.');
   let bundleId: string | null = null;
 
-  for (const [, value] of Object.entries(targets)) {
-    if (typeof value !== 'object' || !(value as Record<string, unknown>).name) {
-      continue;
-    }
-    const target = value as Record<string, unknown>;
-    const name = String(target.name).replace(/"/g, '');
-    const productType = String(target.productType ?? '');
-
-    // Only look at the main app target (not extensions, test targets)
-    if (productType.includes('application')) {
-      targetName = name;
-
-      // Read bundle ID scoped to THIS target's build configuration list
-      const configListRef = target.buildConfigurationList as string | undefined;
-      if (configListRef) {
-        const configListSection = (proj as any).hash.project.objects.XCConfigurationList;
-        const configList = configListSection?.[configListRef];
-        const configUuids = new Set<string>();
-        if (configList?.buildConfigurations && Array.isArray(configList.buildConfigurations)) {
-          for (const entry of configList.buildConfigurations) {
-            if (entry?.value) configUuids.add(entry.value);
-          }
-        }
-
-        const configs = proj.pbxXCBuildConfigurationSection();
-        for (const [cfgKey, cfg] of Object.entries(configs)) {
-          if (typeof cfg !== 'object' || cfgKey.endsWith('_comment')) continue;
-          if (!configUuids.has(cfgKey)) continue;
-          const config = cfg as Record<string, unknown>;
-          const settings = config.buildSettings as Record<string, string> | undefined;
-          if (settings?.PRODUCT_BUNDLE_IDENTIFIER) {
-            bundleId = settings.PRODUCT_BUNDLE_IDENTIFIER.replace(/"/g, '');
-            break;
-          }
-        }
+  // Read bundle ID scoped to THIS target's build configuration list
+  const configListRef = target.buildConfigurationList as string | undefined;
+  if (configListRef) {
+    const configListSection = (proj as any).hash.project.objects.XCConfigurationList;
+    const configList = configListSection?.[configListRef];
+    const configUuids = new Set<string>();
+    if (configList?.buildConfigurations && Array.isArray(configList.buildConfigurations)) {
+      for (const entry of configList.buildConfigurations) {
+        if (entry?.value) configUuids.add(entry.value);
       }
-      break;
+    }
+
+    const configs = proj.pbxXCBuildConfigurationSection();
+    for (const [cfgKey, cfg] of Object.entries(configs)) {
+      if (typeof cfg !== 'object' || cfgKey.endsWith('_comment')) continue;
+      if (!configUuids.has(cfgKey)) continue;
+      const config = cfg as Record<string, unknown>;
+      const settings = config.buildSettings as Record<string, string> | undefined;
+      if (settings?.PRODUCT_BUNDLE_IDENTIFIER) {
+        bundleId = settings.PRODUCT_BUNDLE_IDENTIFIER.replace(/"/g, '');
+        break;
+      }
     }
   }
 

@@ -78,12 +78,15 @@ For apps that need custom NSE logic — or an existing integration that can't ad
 ```ruby
 $NotifeeExtension = true
 
+# Keep the existing app setup and top-level target above this block.
 target 'NotifeeNotificationService' do
-  pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit/RNNotifeeCore.podspec'
+  pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit'
 end
 ```
 
-`$NotifeeExtension = true` tells the main `RNNotifee` pod to exclude `NotifeeExtensionHelper.{h,m}` so the extension target owns them (avoids the v9.1.22 duplicate-symbols linker error with `use_frameworks! :linkage => :static`).
+Place the flag after header comments and before requires and autolinking. The app gets `RNNotifeeCore` through `RNNotifee`. The extension declares it directly in a separate top-level target. Preserve global linkage or mirror the app's local `use_frameworks!` mode. Keep the Xcode dependency and embed the extension once.
+
+If you already have a nested target, [back up and migrate the Podfile manually](/fcm-mode#migrate-an-existing-bare-cocoapods-extension). Keep your service files and hooks. `--force` overwrites templates and refuses nested targets. Verify Debug and Release workspace builds after installation. Expo CNG uses the config plugin.
 
 ```bash
 cd ios && pod install --repo-update
@@ -162,7 +165,7 @@ To migrate an existing CocoaPods extension, such as one created by `init-nse`:
 2. Run `cd ios && pod install` and confirm that `RNNotifeeCore` no longer appears in `Podfile.lock`. If you removed the `target` block, also confirm in Xcode that the extension target no longer links a `Pods_` framework or `libPods-` library, uses a `Pods-` base configuration or runs `[CP]` build phases.
 3. Follow the steps above. Keep the extension's service code: the Swift service from `init-nse` already imports `RNNotifeeCore`.
 
-Generators recreate the CocoaPods setup. `init-nse --force` adds the `RNNotifeeCore` pod and `$NotifeeExtension = true` back to the Podfile. In Expo projects, the config plugin's `notificationServiceExtension` option adds the same CocoaPods extension on every `npx expo prebuild`, and a regenerated `ios/` directory (`npx expo prebuild --clean`, or an EAS build of a project that does not commit `ios/`) loses a package added in Xcode. Use the config plugin's CocoaPods extension with Expo.
+Keep `init-nse` and `--force` away from this manual SwiftPM setup. They can recreate CocoaPods wiring or overwrite the service. In Expo projects, the config plugin's `notificationServiceExtension` option adds the same CocoaPods extension on every `npx expo prebuild`, and a regenerated `ios/` directory (`npx expo prebuild --clean`, or an EAS build of a project that does not commit `ios/`) loses a package added in Xcode. Use the config plugin's CocoaPods extension with Expo.
 
 ### 4. Choose the payload
 

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **iOS**: Bare `init-nse` now generates a separate CocoaPods target so static-library builds link `NotifeeExtensionHelper`. It preserves global linkage and mirrors supported local framework modes. Existing nested extensions need a [manual Podfile migration](docs/fcm-mode.mdx#migrate-an-existing-bare-cocoapods-extension). `--force` refuses these targets before overwriting files.
 - **iOS**: Notifications now omit attachments and communication avatars when the final HTTP response is outside 200–299, the downloaded file is missing or empty, or the media cannot be attached. Other valid media and notification text are preserved.
 
 ## [10.10.3] - 2026-12-06

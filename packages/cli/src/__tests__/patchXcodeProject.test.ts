@@ -159,6 +159,18 @@ describe('patchXcodeProject', () => {
     ctx.cleanup();
   });
 
+  it('adds only one dependency when the writer already has dependency sections', () => {
+    const proj = parseProject(ctx.pbxprojPath);
+    const objects = (proj as any).hash.project.objects;
+    objects.PBXContainerItemProxy = {};
+    objects.PBXTargetDependency = {};
+    patchXcodeProjectForNotifyKitNse(proj, {
+      targetName: 'NotifyKitNSE',
+      bundleIdentifier: 'com.test.nse',
+    });
+    expect(getTargetDependencyCount(proj, 'NotifeeExample', 'NotifyKitNSE')).toBe(1);
+  });
+
   it('patchXcodeProjectForNotifyKitNse returns didChange true on a base project', () => {
     const proj = parseProject(ctx.pbxprojPath);
     const result = patchXcodeProjectForNotifyKitNse(proj, {

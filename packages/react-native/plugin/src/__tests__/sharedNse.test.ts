@@ -280,7 +280,7 @@ describe('plugin shared NSE core helpers', () => {
 });
 
 describe('plugin shared NSE Podfile patcher', () => {
-  it('keeps Podfile output equivalent to the CLI pure patcher', () => {
+  it('shares the explicit top-level core dependency and RNFB patch with bare CLI', () => {
     const cases = [
       {
         text: BASIC_PODFILE,
@@ -297,22 +297,30 @@ describe('plugin shared NSE Podfile patcher', () => {
         text: PODFILE_WITH_POST_INSTALL,
         options: { targetName: 'NotifyKitNSE' },
       },
-      {
-        text: BASIC_PODFILE.replace('end', "  target 'NotifyKitNSE' do\n  end\nend"),
-        options: { targetName: 'NotifyKitNSE' },
-      },
-      {
-        text: '',
-        options: { targetName: 'NotifyKitNSE' },
-      },
     ];
-
-    for (const testCase of cases) {
-      expect(patchPluginPodfileForNotifyKitNse(testCase.text, testCase.options)).toEqual(
-        patchCliPodfileForNotifyKitNse(testCase.text, testCase.options),
+    for (const { text, options } of cases) {
+      const plugin = patchPluginPodfileForNotifyKitNse(text, { ...options, placement: 'topLevel' });
+      const cli = patchCliPodfileForNotifyKitNse(text, options);
+      expect(getTopLevelTargetBlock(cli.contents, options.targetName)).toEqual(
+        getTopLevelTargetBlock(plugin.contents, options.targetName),
       );
+      for (const { contents } of [plugin, cli]) {
+        expect(countOccurrences(contents, RNFB_POST_INSTALL_MARKER)).toBe(1);
+        expect(contents).toContain(`rnfb_info_plist_input_path = '${RNFB_INFO_PLIST_INPUT_PATH}'`);
+      }
     }
   });
+
+  it.each(['', BASIC_PODFILE.replace('end', "  target 'NotifyKitNSE' do\n  end\nend")])(
+    'keeps the plugin fallback separate from bare preflight',
+    input => {
+      const options = { targetName: 'NotifyKitNSE' };
+      expect(patchPluginPodfileForNotifyKitNse(input, options).contents).toContain(
+        "target 'NotifyKitNSE' do",
+      );
+      expect(() => patchCliPodfileForNotifyKitNse(input, options)).toThrow(/manual/i);
+    },
+  );
 
   it('preserves default path, custom path, RNFirebase workaround, and idempotency', () => {
     const first = patchPluginPodfileForNotifyKitNse(BASIC_PODFILE, {

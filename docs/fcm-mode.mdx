@@ -1021,16 +1021,51 @@ cd ios && pod install
 
 What the bare CLI does:
 
-1. **Auto-detects** your iOS project (`ios/*.xcodeproj` or `.xcworkspace`) and your main app target's bundle ID.
+1. **Auto-detects** your iOS project (`ios/*.xcodeproj`) and your main app target's bundle ID.
 2. **Creates** three files under `ios/NotifyKitNSE/`:
    - `NotificationService.swift` — calls `NotifeeExtensionHelper.populateNotificationContent(...)` to apply `notifee_options`.
    - `Info.plist` — sets `NSExtensionPointIdentifier = com.apple.usernotifications.service` and the principal class.
    - `NotifyKitNSE.entitlements` — empty file (extend if you need App Groups for cross-target data sharing).
-3. **Patches** `ios/Podfile` — adds a `target 'NotifyKitNSE'` block nested inside your app target with `inherit! :search_paths`. The `RNNotifeeCore` pod is added as a dependency of the NSE target only (not the main app) to avoid the duplicate-symbols linker error documented in [9.1.22](../CHANGELOG.md).
-4. **Patches** `ios/YourApp.xcodeproj/project.pbxproj` — adds the NSE native target with build phases, inherits signing from the parent target, and sets `PRODUCT_BUNDLE_IDENTIFIER = <parent-bundle-id>.NotifyKitNSE`.
-5. **Backs up** the Podfile and `.pbxproj` before every edit (PID-stamped backups, atomic writes, rollback on failure).
+3. **Updates the Podfile** with an early global `$NotifeeExtension = true` and a separate top-level NSE target. The NSE declares `RNNotifeeCore` directly. The app gets that pod transitively through `RNNotifee`. This keeps one core and helper per process and the React Native bridge in the app.
+4. **Updates Xcode** with the extension target, its build dependency and a PlugIns copy phase in the app. The default bundle identifier appends `.NotifyKitNSE` to the app identifier.
+5. **Backs up** the Podfile and project file during scaffolding for rollback on failure. Keep your own backup of any customizations.
 
-Open Xcode after `pod install`, verify the `NotifyKitNSE` target's signing (it should inherit from your app target), build, and you're done.
+After `pod install`, open the workspace, check signing and build the app.
+
+#### Migrate an existing bare CocoaPods extension
+
+An older CLI may have put the NSE inside the app with `inherit! :search_paths`. CocoaPods 1.16.2 can then leave the shared static library off the extension link line. Swift compilation can succeed before the linker reports `_OBJC_CLASS_$_NotifeeExtensionHelper`. Simply deleting the inheritance line inside the app would let the NSE inherit the app's pods.
+
+1. Back up the entire iOS directory, including `Podfile.lock`, project, workspace, Swift or Objective-C service, plist and entitlements. Make changes on a copy. Skip `init-nse` and `--force`. They do not migrate existing targets.
+2. Identify the app that embeds the extension. Keep its Xcode dependency and one copy of the `.appex` under **PlugIns**. Check any local variables, abstract targets, shared pods, target-specific deployment settings and configuration mappings before moving code. Resolve these explicitly for your project.
+3. Set `$NotifeeExtension = true` once after Ruby header comments and before any requires or autolinking. Resolve late, conditional or conflicting assignments. Leave `$NotifeeCoreFromSources` out of this npm setup.
+4. Move the entire extension block after the app's closing `end`. Remove `inherit! :search_paths`. Keep the extension name, its own pods and the path to the same package directory used by the app. Preserve all app pods, hooks (including the RNFirebase workaround) and custom extension files. Keep React Native autolinking inside the app.
+5. Match packaging and linkage. Leave shared `use_frameworks!` at the root, including the RN template's conditional. With static libraries, omit it from both targets. If the app sets it locally, repeat only the matching directive inside the NSE. Use `use_frameworks! :linkage => :static` for static frameworks or `use_frameworks! :linkage => :dynamic` (equivalently `use_frameworks!`) for dynamic frameworks. If the choice varies, put the decision in a shared scope where safe and check every configuration.
+
+For example, keep your RN setup and hooks in their existing positions around these targets.
+
+```ruby
+$NotifeeExtension = true
+# Keep the existing RN requires, platform and project setup here.
+linkage = ENV['USE_FRAMEWORKS']
+use_frameworks! :linkage => linkage.to_sym if linkage
+
+target 'YourApp' do
+  config = use_native_modules!
+  use_react_native!(:path => config[:reactNativePath])
+  # Keep the app's other pods and existing post_install here.
+end
+
+target 'NotifyKitNSE' do
+  pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit'
+  # Keep extension-specific pods here.
+end
+```
+
+6. Run `cd ios && pod install` with the same environment you ship. Repeat after changing `USE_FRAMEWORKS`. Build the **workspace** using the app scheme in Debug and Release. Verify that the extension link includes `RNNotifeeCore` and excludes the app bridge, and inspect the built app for exactly one `PlugIns/NotifyKitNSE.appex` (adjust for custom names). Review the project and lockfile diff and check that service files are unchanged.
+7. Adopt the verified changes only. To roll back, restore the backed-up directory and lockfile, then rerun `pod install` with the original environment.
+
+This applies to bare CocoaPods only. Use the config plugin for Expo CNG. The [manual SwiftPM extension](../README.md#swift-package-manager-notification-service-extension) uses a package product without this flag or an NSE core pod.
 
 ### CLI reference
 
@@ -1043,10 +1078,12 @@ npx react-native-notify-kit init-nse [options]
 | `--ios-path <path>`     | auto-detect     | Path to your iOS directory (e.g. `ios/`).                                                                 |
 | `--target-name <name>`  | `NotifyKitNSE`  | NSE target name. Must match `/^[A-Za-z0-9_\-.]+$/`.                                                       |
 | `--bundle-suffix <str>` | `.NotifyKitNSE` | Suffix appended to the parent bundle ID. Must match `/^\.[A-Za-z0-9\-.]+$/` (starts with `.`).            |
-| `-f, --force`           | `false`         | Overwrite an existing NSE target. Without this flag, the CLI fails fast if `NotifyKitNSE` already exists. |
+| `-f, --force`           | `false`         | Overwrite service, plist and entitlements on supported projects. Refuses nested targets. |
 | `-n, --dry-run`         | `false`         | Print the actions that would be taken, without writing.                                                   |
 
-**Validation errors** (exact text):
+The CLI uses Ruby (Ripper) to check the Podfile before writing, including for `--dry-run` and `--force`. It needs one identifiable Xcode application first in the project, a matching top-level Podfile target and unambiguous linkage. Keep conditional linkage global. For multiple hosts, `abstract_target`, nested targets, computed local linkage or unsupported hooks, follow the manual steps above.
+
+**Validation errors**
 
 - `Invalid target name '<name>'. Must match [A-Za-z0-9_-.]\n  Target names can only contain letters, digits, underscores, hyphens, and dots.` — reject target names with special chars.
 - `Invalid bundle suffix '<suffix>'. Must start with '.' and contain only letters, digits, hyphens, and dots.`
@@ -1392,7 +1429,7 @@ notifee.setFcmConfig({ defaultChannelId: 'default' });
 
 ### Step 3 — iOS
 
-For Expo CNG / development builds, add the config plugin and run prebuild. For bare React Native, run the CLI: `npx react-native-notify-kit init-nse && cd ios && pod install`. If you already had a Notify Kit Service Extension (e.g. from the legacy ObjC guide), you can either keep it and skip this step, or regenerate with `--force` to get the new Swift template.
+For Expo CNG / development builds, add the config plugin and run prebuild. For bare React Native, run the CLI: `npx react-native-notify-kit init-nse && cd ios && pod install`. If you already have an extension, keep the service and [check the existing Podfile](#migrate-an-existing-bare-cocoapods-extension).
 
 ### Compatibility during migration
 
@@ -1453,15 +1490,15 @@ If `pod install` errors with "Unable to find a specification for `RNNotifeeCore`
 - Verify `node_modules/react-native-notify-kit/` exists and includes a `RNNotifeeCore.podspec`.
 - Run `pod install --repo-update` from `ios/`.
 - If you use Firebase with static frameworks, confirm the NSE target uses compatible `use_frameworks! :linkage => :static` linkage. The Expo plugin mirrors the detected Expo/Firebase static-framework setup when needed.
-- For bare React Native CLI output, the NSE block is normally nested inside the main app target with `inherit! :search_paths`.
+- For bare React Native, confirm the NSE is a sibling of the app and has its own `RNNotifeeCore` pod.
 - For Expo plugin output, the NSE block is a top-level target and should not inherit the Expo host target module graph.
-- If it still fails, rerun a clean Expo prebuild or rerun `npx react-native-notify-kit init-nse --force` for bare React Native on a clean Podfile, then inspect the generated Podfile before applying local customizations.
+- For an existing bare extension, [migrate the Podfile manually](#migrate-an-existing-bare-cocoapods-extension). For Expo, regenerate disposable native folders with the plugin.
 
 ### Xcode reports `Cycle inside <AppName>` after adding the NSE
 
 This can happen when the host app embeds `NotifyKitNSE.appex` and React Native Firebase adds its `[RNFB] Core Configuration` build phase. Current Expo plugin and `init-nse` versions add a Podfile `post_install` patch that removes the problematic RNFB input path after each `pod install`.
 
-If the cycle persists, update Notify Kit. For Expo, run a clean prebuild. For bare React Native, rerun `npx react-native-notify-kit init-nse`, then run `pod install` again from `ios/`. Avoid editing React Native Firebase build phases manually unless your project has additional custom build-phase inputs that still create a cycle.
+If the cycle persists, update Notify Kit. For Expo, run a clean prebuild. For an existing bare project, compare your `post_install` hook with output in a fresh project, preserve custom settings and run `pod install` again from `ios/`. Avoid editing React Native Firebase build phases manually unless your project has additional custom build-phase inputs that still create a cycle.
 
 ### iOS attachment metadata exists but the attachment is not visible
 
@@ -1520,7 +1557,7 @@ The server SDK warns at ~3500 bytes. Common fixes:
 - **iOS Expo validation scope.** The 10.4.0 Expo SDK 55 / RN 0.83.6 gate verified runtime base behavior, foreground FCM delivery on a physical iPhone, logical `ios.attachments` metadata, and the `NotifyKitNSE` process. iOS visible FCM background delivery and tap-to-open were observed, but JS `PRESS` marker validation for background tap remains a follow-up. It did not verify iOS killed state, visual lock-screen/banner attachment rendering, textual NSE log capture, or iOS RNFirebase data-only/client-handler behavior.
 - **Android foreground service plugin scope.** The plugin configures NotifyKit foreground service manifest requirements only when explicitly opted in. The 10.4.0 runtime gate validated `shortService` on a Pixel 9 Pro XL, but other foreground service types were not runtime-validated. It does not add exact-alarm automation, full-screen intent automation, Firebase setup, Maven/Gradle repository workarounds, or Google Play policy approval.
 - **RNFirebase modular API warning cleanup.** The Expo smoke app was migrated to React Native Firebase modular APIs to remove the namespaced API deprecation warning from the smoke paths. This is smoke fixture cleanup only and does not change the public NotifyKit API or add a consumer requirement.
-- **The CLI creates the NSE target once.** Re-running `init-nse` without `--force` rejects an existing target. For the NSE core-ownership repair, set `$NotifeeExtension = true` globally after Ruby header comments and before requires/autolinking, then run `pod install`; keep existing target and service files. Do not use `--force` just for this repair: it overwrites `NotificationService.swift`. Conflicting or conditional flag configurations must be resolved explicitly. `$NotifeeCoreFromSources` remains a separate development flag.
+- **The CLI scaffolds once.** For existing bare CocoaPods targets, [check both the global flag and target placement](#migrate-an-existing-bare-cocoapods-extension). `--force` can overwrite custom service files and cannot repair legacy nesting.
 
 ## Comparison with other libraries
 

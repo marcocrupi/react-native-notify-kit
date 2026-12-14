@@ -1,6 +1,7 @@
 /** Stable Cordova parser/writer; provenance and the narrow UUID patch live in vendor/xcode. */
 export interface XcodeProject {
   parseSync(): void;
+  getFirstTarget(): { uuid: string; firstTarget: Record<string, unknown> };
   parse(callback: (error: Error | null, hash?: unknown) => void): XcodeProject;
   writeSync(): string;
   generateUuid(): string;

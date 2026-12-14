@@ -29,6 +29,9 @@ for (const [name, patch] of [
     for (const useFrameworks of [false, 'static', 'dynamic'] as const) {
       for (const existing of [false, true]) {
         it(`${useFrameworks}, existing=${existing}: effective before autolinking and idempotent`, () => {
+          const localLinkage = useFrameworks
+            ? `  use_frameworks! :linkage => :${useFrameworks}\n`
+            : '';
           const base =
             header +
             host.replace(
@@ -38,7 +41,7 @@ for (const [name, patch] of [
                 : '  use_react_native!',
             ) +
             (existing
-              ? "target 'CustomNSE' do\n  pod 'RNNotifeeCore', :path => '../../kit'\nend\n"
+              ? `target 'CustomNSE' do\n${name === 'CLI' ? localLinkage : ''}  pod 'RNNotifeeCore', :path => '../../kit'\nend\n`
               : '');
           const options = {
             targetName: 'CustomNSE',

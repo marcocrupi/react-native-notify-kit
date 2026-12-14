@@ -96,7 +96,7 @@ describe('patchPodfile', () => {
 
     expect(result.didChange).toBe(true);
     expect(result.contents).toContain("target 'NotifyKitNSE' do");
-    expect(result.contents).toContain('inherit! :search_paths');
+    expect(result.contents).not.toContain('inherit!');
     expect(result.contents).toContain(
       "pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit'",
     );
@@ -164,18 +164,18 @@ describe('patchPodfile', () => {
     expect(countOccurrences(first.contents, 'post_install do |installer|')).toBe(1);
   });
 
-  it('nests NSE target inside the main app target and adds post_install when absent', () => {
+  it('adds a sibling of the main app target and adds post_install when absent', () => {
     const result = getPatchedPodfile(BASIC_PODFILE, 'NotifyKitNSE');
     expect(result).not.toBeNull();
     expect(result).toContain("target 'NotifyKitNSE' do");
-    expect(result).toContain('inherit! :search_paths');
+    expect(result).not.toContain('inherit!');
     expect(result).toContain("pod 'RNNotifeeCore'");
     expect(result).toContain('post_install do |installer|');
     expect(result).toContain(RNFB_POST_INSTALL_MARKER);
     expect(result).toContain(`rnfb_info_plist_input_path = '${RNFB_INFO_PLIST_INPUT_PATH}'`);
     expect(result).toContain('script_phase[:input_files].delete(rnfb_info_plist_input_path)');
     expect(result).toContain('phase.input_paths.delete(rnfb_info_plist_input_path)');
-    // Verify it's INSIDE the main target (before the outer `end`)
+    expect(result).toContain("  use_react_native!\nend\n\ntarget 'NotifyKitNSE' do");
     const nseIndex = result!.indexOf("target 'NotifyKitNSE'");
     const postInstallIndex = result!.indexOf('post_install do |installer|');
     expect(nseIndex).toBeLessThan(postInstallIndex);
@@ -246,11 +246,13 @@ describe('patchPodfile', () => {
     expect(nseTargetIndex).toBeGreaterThan(markerIndex);
   });
 
-  it('patches legacy Podfiles when the NSE target already exists without the RNFB hook', () => {
-    const podfileWithNse = BASIC_PODFILE.replace('end', "  target 'NotifyKitNSE' do\n  end\nend");
+  it('keeps a configured sibling and adds the missing RNFB hook', () => {
+    const podfileWithNse =
+      BASIC_PODFILE +
+      "target 'NotifyKitNSE' do\n  pod 'RNNotifeeCore', :path => '../custom'\n  pod 'Images'\nend\n";
     const result = getPatchedPodfile(podfileWithNse, 'NotifyKitNSE');
     expect(result).not.toBeNull();
-    expect(countOccurrences(result!, "target 'NotifyKitNSE' do")).toBe(1);
+    expect(result).toContain("pod 'RNNotifeeCore', :path => '../custom'\n  pod 'Images'");
     expect(result).toContain(RNFB_POST_INSTALL_MARKER);
   });
 
@@ -267,18 +269,9 @@ describe('patchPodfile', () => {
   it('handles nested do blocks (post_install with .each do)', () => {
     const result = getPatchedPodfile(PODFILE_WITH_NESTED_DO, 'NotifyKitNSE');
     expect(result).not.toBeNull();
-    // NSE should be inside the main target, before its final `end`
     expect(result).toContain("target 'NotifyKitNSE' do");
     expect(result).toContain(RNFB_POST_INSTALL_MARKER);
-    // The patched content should still end with `end` for the main target
     expect(result!.trim().endsWith('end')).toBe(true);
-  });
-
-  it('handles empty Podfile gracefully', () => {
-    const result = getPatchedPodfile('', 'NotifyKitNSE');
-    expect(result).not.toBeNull();
-    expect(result).toContain("target 'NotifyKitNSE' do");
-    expect(result).toContain(RNFB_POST_INSTALL_MARKER);
   });
 
   it('handles custom target name', () => {
@@ -296,9 +289,125 @@ describe('patchPodfile', () => {
     expect(result).toContain("target 'NotifyKitNSE' do");
   });
 
-  it('includes inherit! :search_paths for CocoaPods host detection', () => {
-    const result = getPatchedPodfile(BASIC_PODFILE, 'NotifyKitNSE');
-    expect(result).toContain('inherit! :search_paths');
+  it.each([
+    ['use_frameworks!', 'use_frameworks!'],
+    ['use_frameworks! true', 'use_frameworks!'],
+    ['use_frameworks! false', 'use_frameworks! false'],
+    ['use_frameworks! :linkage => :static', 'use_frameworks! :linkage => :static'],
+    ['use_frameworks!(linkage: :dynamic)', 'use_frameworks! :linkage => :dynamic'],
+  ])('matches host-local %s, leaving app dependencies alone', (directive, expected) => {
+    const host = `  target("MyApp") do
+    ${directive} # only the host
+    pod 'Other'
+    use_react_native!
+  end
+`;
+    const result = getPatchedPodfile(host, 'RichPush')!;
+    expect(result).toContain(host + `\ntarget 'RichPush' do\n  ${expected}\n  pod 'RNNotifeeCore'`);
+    expect(countOccurrences(result, "pod 'Other'")).toBe(1);
+    expect(getPatchedPodfile(result, 'RichPush')).toBeNull();
+  });
+
+  it('keeps global conditional linkage live, ignoring Ruby strings and comments', () => {
+    const input = `# header
+$NotifeeExtension = true
+puts "target 'NotifyKitNSE' do"
+# use_frameworks!
+linkage = ENV['USE_FRAMEWORKS']
+use_frameworks! :linkage => linkage.to_sym if linkage
+${BASIC_PODFILE}`;
+    const output = getPatchedPodfile(input, 'NotifyKitNSE')!;
+    expect(output.startsWith(input + "\ntarget 'NotifyKitNSE' do\n  pod ")).toBe(true);
+    expect(countOccurrences(output, 'linkage.to_sym')).toBe(1);
+    expect(getPatchedPodfile(output, 'NotifyKitNSE')).toBeNull();
+  });
+
+  it.each([
+    '',
+    "abstract_target 'Common' do\n" + BASIC_PODFILE + 'end',
+    BASIC_PODFILE + "target 'Second' do\nend",
+    BASIC_PODFILE + "target 'NotifyKitNSE' do\nend",
+    BASIC_PODFILE.replace("'MyApp'", 'host'),
+    BASIC_PODFILE.replace('use_react_native!', 'use_frameworks! :linkage => local_mode'),
+    BASIC_PODFILE.replace('use_react_native!', "use_frameworks! if ENV['LOCAL']"),
+    BASIC_PODFILE.replace(
+      'use_react_native!',
+      "target 'NotifyKitNSE' do\n inherit! :search_paths\nend",
+    ),
+    BASIC_PODFILE + '__END__\n',
+    BASIC_PODFILE + 'post_install { |i| puts i }',
+    "pod 'Shared'\n" + BASIC_PODFILE,
+  ])('refuses unsafe input %s', input => {
+    expect(() => getPatchedPodfile(input, 'NotifyKitNSE')).toThrow(/manual/i);
+  });
+
+  it.each([
+    "method(:pod).call('Shared')\n" + BASIC_PODFILE,
+    'alias link use_frameworks!\n' + BASIC_PODFILE,
+    'return\n' + BASIC_PODFILE,
+    BASIC_PODFILE.replace('use_react_native!', 'method(:use_frameworks!).call'),
+    'next if skip_all\n' + BASIC_PODFILE,
+    BASIC_PODFILE.replace('use_react_native!', "next if ENV['SKIP']\n  use_frameworks!"),
+    BASIC_PODFILE.replace('use_react_native!', 'break if skip\n  use_frameworks!'),
+    BASIC_PODFILE + 'post_install do |ctx|\n  next if skip\nend\n',
+    ...[
+      "next if skip\n  pod 'RNNotifeeCore', path: '../kit'",
+      "pod 'RNNotifeeCore', path: '   '",
+      "pod 'RNNotifeeCore', path: '../kit', **opts",
+      "pod 'RNNotifeeCore', path: '../kit', configurations: ['Debug']",
+      "pod 'RNNotifeeCore', path: '../kit'\n  pod 'RNNotifeeCore/Core', path: '../other'",
+      "pod 'RNNotifeeCore', :path => unknown",
+      "pod 'RNNotifeeCore', :path => '../kit'\n  pod 'RNNotifee'",
+      "pod 'RNNotifeeCore', :path => '../kit'\n  pod 'RNNotifeeCore' if enabled",
+      "use_frameworks!\n  pod 'RNNotifeeCore', :path => '../kit'",
+    ].map(pods => BASIC_PODFILE + `target 'Push' do\n  ${pods}\nend\n`),
+  ])('refuses indirect linkage and incompatible existing targets %s', input => {
+    expect(() => getPatchedPodfile(input, 'Push')).toThrow(/manual/i);
+  });
+
+  it.each(["../Jack's kit", '../kit\\folder'])('round-trips an escaped path %s', path => {
+    const options = { targetName: 'Push', packagePathFromIos: path };
+    const first = patchPodfileForNotifyKitNse(BASIC_PODFILE, options);
+    expect(first.contents).toContain(":path => '" + path.replace(/['\\]/g, '\\$&') + "'");
+    expect(patchPodfileForNotifyKitNse(first.contents, options)).toEqual({
+      contents: first.contents,
+      didChange: false,
+    });
+  });
+
+  it.each([
+    'use_frameworks!({:linkage => :static})',
+    'mode = :static\n  use_frameworks! :linkage => mode',
+  ])('resolves a literal mode without copying expressions: %s', command => {
+    const input = BASIC_PODFILE.replace('use_react_native!', command);
+    const output = getPatchedPodfile(input, 'Push')!;
+    expect(output).toContain("target 'Push' do\n  use_frameworks! :linkage => :static\n");
+    expect(getPatchedPodfile(output, 'Push')).toBeNull();
+  });
+
+  it('rejects late and conditional flags before adding a target', () => {
+    for (const input of [
+      BASIC_PODFILE + '$NotifeeExtension = true',
+      '$NotifeeExtension = true if enabled\n' + BASIC_PODFILE,
+    ]) {
+      expect(() => getPatchedPodfile(input, 'NotifyKitNSE')).toThrow(/before autolinking/);
+    }
+  });
+
+  it('keeps the workaround outside multiline Ruby control flow in the host hook', () => {
+    const input =
+      BASIC_PODFILE +
+      `post_install do |ctx|
+  value = if ENV['CI']
+    'end'
+  end
+  puts value
+end
+`;
+    const output = getPatchedPodfile(input, 'NotifyKitNSE')!;
+    expect(output.indexOf(RNFB_POST_INSTALL_MARKER)).toBeGreaterThan(output.indexOf('puts value'));
+    expect(output).toContain('ctx.aggregate_targets.each');
+    expect(getPatchedPodfile(output, 'NotifyKitNSE')).toBeNull();
   });
 
   it('generates RNFB-safe logic when React Native Firebase is absent', () => {
@@ -310,15 +419,13 @@ describe('patchPodfile', () => {
     expect(result).toContain(`rnfb_info_plist_input_path = '${RNFB_INFO_PLIST_INPUT_PATH}'`);
   });
 
-  it('H2: throws when depth counter cannot find matching end', () => {
+  it('rejects invalid Ruby', () => {
     // A Podfile where ^target matches but the closing `end` is missing.
     const brokenPodfile = `platform :ios, '15.1'
 
 target 'MyApp' do
   pod 'React', :path => '../node_modules/react-native'
 `;
-    expect(() => getPatchedPodfile(brokenPodfile, 'NotifyKitNSE')).toThrow(
-      /Could not locate main app target/,
-    );
+    expect(() => getPatchedPodfile(brokenPodfile, 'NotifyKitNSE')).toThrow(/syntax/i);
   });
 });

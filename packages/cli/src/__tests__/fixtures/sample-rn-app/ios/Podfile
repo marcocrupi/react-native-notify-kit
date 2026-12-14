@@ -1,6 +1,6 @@
 platform :ios, '15.1'
 
-target 'MyApp' do
+target 'NotifeeExample' do
   use_frameworks! :linkage => :static
 
   pod 'React', :path => '../node_modules/react-native'

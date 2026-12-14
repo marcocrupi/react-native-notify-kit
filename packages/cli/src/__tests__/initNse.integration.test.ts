@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import xcode from '../lib/xcode';
+import * as xcodePatcher from '../lib/patchXcodeProject';
 import { initNse } from '../commands/initNse';
 
 const FIXTURE_DIR = path.join(__dirname, 'fixtures', 'sample-rn-app');
@@ -239,4 +240,180 @@ describe('issue95 CLI no partial writes', () => {
       });
     }
   }
+});
+
+describe('CocoaPods preflight and rollback', () => {
+  const options = { targetName: 'RichPush', bundleSuffix: '.media', force: false, dryRun: false };
+  let ctx: ReturnType<typeof copyFixture>;
+  let iosPath: string;
+  beforeEach(() => {
+    ctx = copyFixture();
+    iosPath = path.join(ctx.root, 'ios');
+  });
+  afterEach(() => ctx.cleanup());
+
+  function snapshot() {
+    return fs
+      .readdirSync(iosPath, { recursive: true, encoding: 'utf8' })
+      .sort()
+      .map(file => {
+        const absolute = path.join(iosPath, file);
+        return [file, fs.statSync(absolute).isFile() ? fs.readFileSync(absolute, 'hex') : 'dir'];
+      });
+  }
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])('refuses nested legacy targets before writes, force=%s dry=%s', async (force, dryRun) => {
+    const dir = path.join(iosPath, 'RichPush');
+    fs.mkdirSync(dir);
+    for (const file of ['NotificationService.swift', 'Info.plist', 'RichPush.entitlements'])
+      fs.writeFileSync(path.join(dir, file), 'personal');
+    fs.writeFileSync(
+      path.join(iosPath, 'Podfile'),
+      `target 'NotifeeExample' do
+  target "RichPush" do
+    inherit! :search_paths
+    pod 'RNNotifeeCore', :path => '../custom'
+  end
+end
+`,
+    );
+    const before = snapshot();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await initNse({ ...options, iosPath, force, dryRun });
+      expect(mockExit).toHaveBeenCalledWith(2);
+      expect(log.mock.calls.flat().join(' ')).toMatch(/manual/i);
+      expect(log.mock.calls.flat().join(' ')).not.toContain('Use --force');
+      expect(snapshot()).toEqual(before);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each([
+    'missing',
+    'wrong host',
+    'multiple hosts',
+    'local expression',
+    'no PBX app',
+    'two PBX apps',
+  ])('leaves the full project untouched with %s', async scenario => {
+    const podfile = path.join(iosPath, 'Podfile');
+    const original = fs.readFileSync(podfile, 'utf8');
+    if (scenario === 'missing') fs.unlinkSync(podfile);
+    if (scenario === 'wrong host')
+      fs.writeFileSync(podfile, original.replace('NotifeeExample', 'Wrong'));
+    if (scenario === 'multiple hosts') fs.appendFileSync(podfile, "target 'Second' do\nend\n");
+    if (scenario === 'local expression')
+      fs.writeFileSync(podfile, original.replace(':static', 'mode'));
+    if (scenario.includes('PBX')) {
+      const pbx = path.join(iosPath, 'MyApp.xcodeproj/project.pbxproj');
+      const proj = xcode.project(pbx);
+      proj.parseSync();
+      if (scenario === 'two PBX apps') proj.addTarget('Other', 'application', 'Other');
+      else proj.getFirstTarget().firstTarget.productType = '"com.apple.product-type.app-extension"';
+      fs.writeFileSync(pbx, proj.writeSync());
+    }
+    const before = snapshot();
+    await initNse({ ...options, iosPath, force: true });
+    expect(mockExit).toHaveBeenCalled();
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('refuses --force on an orphaned Xcode extension', async () => {
+    const pbx = path.join(iosPath, 'MyApp.xcodeproj/project.pbxproj');
+    const project = xcode.project(pbx);
+    project.parseSync();
+    project.addTarget('RichPush', 'app_extension', 'RichPush');
+    project.getFirstTarget().firstTarget.dependencies = [];
+    fs.writeFileSync(pbx, project.writeSync());
+    const before = snapshot();
+    await initNse({ ...options, iosPath, force: true });
+    expect(mockExit).toHaveBeenCalledWith(2);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it.each([
+    'product collision',
+    'secondary app',
+    'missing dependencies',
+    'wrong copy phase',
+    'ambiguous copy',
+  ])('refuses a project with %s before touching consumer files', async scenario => {
+    const pbx = path.join(iosPath, 'MyApp.xcodeproj/project.pbxproj');
+    const project = xcode.project(pbx);
+    project.parseSync();
+    const host = project.getFirstTarget().firstTarget;
+    if (scenario === 'missing dependencies') delete host.dependencies;
+    if (scenario === 'ambiguous copy') {
+      project.addBuildPhase(
+        [],
+        'PBXCopyFilesBuildPhase',
+        'Copy Files',
+        project.getFirstTarget().uuid,
+        'app_extension',
+      );
+    }
+    if (scenario === 'secondary app') {
+      const clip = project.addTarget('Clip', 'application', 'Clip')!;
+      clip.pbxNativeTarget!.productType =
+        '"com.apple.product-type.application.on-demand-install-capable"';
+    }
+    if (scenario === 'wrong copy phase') {
+      xcodePatcher.patchXcodeProjectForNotifyKitNse(project, {
+        targetName: options.targetName,
+        bundleIdentifier: 'org.example.media',
+      });
+      const copy = (project as any).hash.project.objects.PBXCopyFilesBuildPhase;
+      const phase = Object.keys(copy).find(key => !key.endsWith('_comment'))!;
+      copy[phase].dstSubfolderSpec = 10;
+    }
+    if (scenario === 'product collision') {
+      const configs = Object.values(project.pbxXCBuildConfigurationSection()) as Array<{
+        buildSettings?: Record<string, string>;
+      }>;
+      const settings = configs.find(
+        c => c.buildSettings?.PRODUCT_NAME === 'NotifeeExample',
+      )!.buildSettings!;
+      settings.PRODUCT_NAME = '"RichPush"';
+      settings.IPHONEOS_DEPLOYMENT_TARGET = '17.0';
+    }
+    fs.writeFileSync(pbx, project.writeSync());
+    const before = snapshot();
+    await initNse({ ...options, iosPath, force: true });
+    expect(mockExit).toHaveBeenCalled();
+    expect(snapshot()).toEqual(before);
+  });
+
+  it.each([false, true])(
+    'rolls back a PBX failure after the Podfile write, force=%s',
+    async force => {
+      if (force) {
+        const dir = path.join(iosPath, 'RichPush');
+        fs.mkdirSync(dir);
+        fs.writeFileSync(path.join(dir, 'NotificationService.swift'), 'personal');
+        fs.writeFileSync(path.join(dir, 'Info.plist'), 'custom');
+        fs.writeFileSync(path.join(dir, 'Other'), 'keep');
+      }
+      const before = snapshot();
+      const patch = jest.spyOn(xcodePatcher, 'patchXcodeProject').mockImplementationOnce(() => {
+        expect(fs.readFileSync(path.join(iosPath, 'Podfile'), 'utf8')).toContain(
+          "target 'RichPush'",
+        );
+        throw new Error('injected PBX failure');
+      });
+      try {
+        await initNse({ ...options, iosPath, force });
+        expect(patch).toHaveBeenCalled();
+        expect(mockExit).toHaveBeenCalledWith(2);
+        expect(snapshot()).toEqual(before);
+      } finally {
+        patch.mockRestore();
+      }
+    },
+  );
 });

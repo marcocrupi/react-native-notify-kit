@@ -5,8 +5,8 @@
 > See [FCM Mode docs](../../docs/fcm-mode.mdx) for the full guide.
 >
 > The manual steps below are for projects where the CLI doesn't work
-> (Expo managed workflow, custom Xcode configurations, monorepos with
-> non-standard iOS paths).
+> (custom Xcode configurations or non-standard paths). Use the Expo config
+> plugin for Expo CNG and the separate README instructions for SwiftPM.
 
 A Notification Service Extension allows your app to modify notification content before it is displayed. This is required for features like media attachments on iOS push notifications.
 
@@ -30,15 +30,18 @@ A Notification Service Extension allows your app to modify notification content 
 
 ### 2. Update the Podfile
 
-Add the NSE target to `ios/Podfile`:
+For a bare app using the npm package, place the flag before requires and autolinking. Keep the extension at the top level with an explicit core pod. The app gets the core through `RNNotifee`. Retain any global linkage, or match the app's local `use_frameworks!` directive inside the NSE. Adjust the package path for your project.
 
 ```ruby
+$NotifeeExtension = true
+
+# Existing setup and app target, including its closing end
 target 'NotifeeNSE' do
   pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit'
 end
 ```
 
-Then run:
+For an existing nested target, [back up and migrate the Podfile manually](../../docs/fcm-mode.mdx#migrate-an-existing-bare-cocoapods-extension). Preserve extension files, hooks and extra pods. `--force` cannot migrate it. Verify the app depends on the extension and embeds it once in PlugIns. Build the workspace in Debug and Release after installing pods.
 
 ```bash
 cd ios && pod install

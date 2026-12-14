@@ -1,5 +1,5 @@
 import { ensureNotifeeExtensionFlag } from './notifeeExtensionFlag';
-
+import { inspectPodfile, type PodfileLayout } from './podfileTopology';
 import * as fs from 'fs';
 
 const DEFAULT_PACKAGE_PATH_FROM_IOS = '../node_modules/react-native-notify-kit';
@@ -10,6 +10,7 @@ const RNFB_POST_INSTALL_MARKER =
 export interface NotifyKitNsePodfilePatchOptions {
   targetName: string;
   packagePathFromIos?: string;
+  hostName?: string;
 }
 
 export interface NotifyKitNsePodfilePatchResult {
@@ -17,14 +18,7 @@ export interface NotifyKitNsePodfilePatchResult {
   didChange: boolean;
 }
 
-/**
- * Patches the Podfile to add the NSE target with RNNotifeeCore pod.
- * The NSE target is nested inside the main app target so CocoaPods can
- * detect the host→extension relationship. Uses `inherit! :search_paths`.
- * Also installs a post_install hook that keeps React Native Firebase's
- * generated Info.plist input path from recreating a host-extension build cycle.
- * Idempotent: returns false when no Podfile changes are needed.
- */
+/** Validate the entire Podfile before writing any changes. */
 export function patchPodfile(podfilePath: string, targetName: string, dryRun: boolean): boolean {
   const content = fs.readFileSync(podfilePath, 'utf-8');
 
@@ -44,27 +38,20 @@ export function patchPodfileForNotifyKitNse(
   podfileText: string,
   options: NotifyKitNsePodfilePatchOptions,
 ): NotifyKitNsePodfilePatchResult {
-  let patched = ensureNotifeeExtensionFlag(podfileText);
-  let changed = patched !== podfileText;
-  const packagePathFromIos = options.packagePathFromIos ?? DEFAULT_PACKAGE_PATH_FROM_IOS;
-
-  // Idempotency check — skip commented lines (# prefix)
-  if (!hasUncommentedTarget(patched, options.targetName)) {
-    const withNseTarget = insertNseTarget(patched, options.targetName, packagePathFromIos);
-    if (withNseTarget === null) {
-      return { contents: patched, didChange: changed };
-    }
-    patched = withNseTarget;
-    changed = true;
+  const flagged = ensureNotifeeExtensionFlag(podfileText);
+  const layout = inspectPodfile(flagged, options.targetName, options.hostName);
+  let contents = flagged;
+  if (!layout.existing) {
+    // CocoaPods finds the host from the Xcode dependency. Search-path
+    // inheritance would subtract the shared core from the extension link.
+    const path = options.packagePathFromIos ?? DEFAULT_PACKAGE_PATH_FROM_IOS;
+    const escaped = path.replace(/['\\]/g, char => '\\' + char);
+    const linkage = layout.frameworks ? `  ${layout.frameworks}\n` : '';
+    contents += contents.endsWith('\n') ? '\n' : '\n\n';
+    contents += `target '${options.targetName}' do\n${linkage}  pod 'RNNotifeeCore', :path => '${escaped}'\nend\n`;
   }
-
-  const withRnfbPatch = ensureRnfbPostInstallPatch(patched);
-  if (withRnfbPatch !== patched) {
-    patched = withRnfbPatch;
-    changed = true;
-  }
-
-  return { contents: patched, didChange: changed };
+  contents = ensureRnfbPostInstallPatch(contents, layout.hook);
+  return { contents, didChange: contents !== podfileText };
 }
 
 /**
@@ -76,62 +63,26 @@ export function getPatchedPodfile(content: string, targetName: string): string |
   return result.didChange ? result.contents : null;
 }
 
-/**
- * Inserts the NSE target block inside the main app target, just before
- * the target's closing `end`.
- *
- * CocoaPods host-target rule: an app-extension target (Notification Service
- * Extension here) must be declared nested inside its host app's target
- * block with `inherit! :search_paths`. A top-level `target 'NotifyKitNSE'`
- * block fails `pod install` with "Unable to find host target". We parse
- * block depth to locate the main app's target body and insert the NSE
- * sub-target there.
- * Discovered: F3 Round 3, Check 3 smoke-app integration (2026-04).
- */
-function insertNseTarget(
-  content: string,
-  targetName: string,
-  packagePathFromIos: string,
-): string | null {
-  // Build the NSE block (indented since it's inside the parent target)
-  let block = `\n  target '${targetName}' do\n`;
-  block += `    inherit! :search_paths\n`;
-  block += `    pod 'RNNotifeeCore', :path => '${packagePathFromIos}'\n`;
-  block += `  end\n`;
-
-  // Find the main app target's closing `end`.
-  // Strategy: find the first `target '...' do` and then its matching `end`.
-  // We insert just before that `end`.
-  const targetMatch = content.match(/^target\s+['"][^'"]+['"]\s+do/m);
-  if (!targetMatch || targetMatch.index === undefined) {
-    // No target found — append at top level (unusual Podfile)
-    return content + '\n' + block;
-  }
-
-  const insertIndex = findMatchingRubyBlockEnd(content, targetMatch.index);
-
-  if (insertIndex === -1) {
-    // Could not find matching end — abort rather than silently producing invalid output
-    throw new Error(
-      "Could not locate main app target's closing 'end' in Podfile. NSE insertion aborted. " +
-        'Your Podfile may use abstract_target, unusual formatting, or nested blocks — ' +
-        'add the NSE target manually per the legacy guide.',
-    );
-  }
-
-  return content.slice(0, insertIndex) + block + content.slice(insertIndex);
-}
-
-function ensureRnfbPostInstallPatch(content: string): string {
-  if (content.includes(RNFB_POST_INSTALL_MARKER)) {
-    return content;
-  }
-
-  const postInstall = findPostInstallBlock(content);
-  if (postInstall) {
-    const snippet =
-      '\n' + buildRnfbPostInstallSnippet(postInstall.bodyIndent, postInstall.paramName);
-    return content.slice(0, postInstall.endIndex) + snippet + content.slice(postInstall.endIndex);
+function ensureRnfbPostInstallPatch(content: string, hook: PodfileLayout['hook']): string {
+  if (hook) {
+    const lines = content.split('\n');
+    const indent = lines[hook.start - 1].match(/^[ \t]*/)?.[0] ?? '';
+    const snippet = buildRnfbPostInstallSnippet(indent + '  ', hook.parameter);
+    if (
+      lines
+        .slice(hook.start, hook.end - 1)
+        .join('\n')
+        .includes(snippet.trimEnd())
+    ) {
+      return content;
+    }
+    if (content.includes(RNFB_POST_INSTALL_MARKER)) {
+      throw new Error(
+        'Review the customized NotifyKit post_install hook manually before scaffolding.',
+      );
+    }
+    lines.splice(hook.end - 1, 0, '\n' + snippet.trimEnd());
+    return lines.join('\n');
   }
 
   const separator = content.trim().length === 0 || content.endsWith('\n') ? '\n' : '\n\n';
@@ -182,86 +133,4 @@ function buildRnfbPostInstallSnippet(indent: string, installerParamName: string)
     `${indent}end`,
     '',
   ].join('\n');
-}
-
-function findPostInstallBlock(
-  content: string,
-): { bodyIndent: string; endIndex: number; paramName: string } | null {
-  const postInstallPattern = /^([ \t]*)post_install\s+do\s+\|([^|]+)\|\s*(?:#.*)?$/gm;
-  let match: RegExpExecArray | null;
-
-  while ((match = postInstallPattern.exec(content)) !== null) {
-    const endIndex = findMatchingRubyBlockEnd(content, match.index);
-    if (endIndex !== -1) {
-      return {
-        bodyIndent: `${match[1]}  `,
-        endIndex,
-        paramName: match[2].trim(),
-      };
-    }
-  }
-
-  return null;
-}
-
-function findMatchingRubyBlockEnd(content: string, startIndex: number): number {
-  const afterStart = content.slice(startIndex);
-  const lines = afterStart.split('\n');
-  let depth = 0;
-  let charIndex = startIndex;
-
-  for (const line of lines) {
-    const trimmed = stripRubyLineComment(line).trim();
-
-    depth += countRubyBlockOpeners(trimmed);
-
-    if (trimmed === 'end') {
-      depth--;
-      if (depth === 0) {
-        return charIndex;
-      }
-    }
-
-    charIndex += line.length + 1; // +1 for newline
-  }
-
-  return -1;
-}
-
-function countRubyBlockOpeners(line: string): number {
-  if (line.length === 0) {
-    return 0;
-  }
-
-  const startsWithKeywordBlock = /^(if|unless|case|begin|while|until|for|def|class|module)\b/.test(
-    line,
-  );
-  if (startsWithKeywordBlock) {
-    return 1;
-  }
-
-  if (/\bdo\b(\s*\|[^|]*\|)?\s*$/.test(line)) {
-    return 1;
-  }
-
-  return 0;
-}
-
-function stripRubyLineComment(line: string): string {
-  return line.replace(/#.*$/, '');
-}
-
-function hasUncommentedTarget(content: string, targetName: string): boolean {
-  const pattern = new RegExp(`target\\s+['"]${escapeRegex(targetName)}['"]`);
-  for (const line of content.split('\n')) {
-    const stripped = line.replace(/#.*$/, ''); // Remove comments
-    if (pattern.test(stripped)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

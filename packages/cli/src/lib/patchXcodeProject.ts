@@ -112,16 +112,13 @@ export function patchXcodeProjectForNotifyKitNse(
   // omit it on our new reference, preserving every existing reference.
   fixSourceFileReference(proj, `${targetName}/NotificationService.swift`);
 
-  // xcode@3.x bug: addTargetDependency() adds the dependency to an internal
-  // cache but does not serialize it to the project hash, so writeSync()
-  // emits a pbxproj with no dependency entry. CocoaPods' host-target
+  // xcode@3.x bug: addTargetDependency() silently skips the dependency
+  // when the proxy or dependency section is missing. CocoaPods' host-target
   // detection then fails with "Unable to find host target for NotifyKitNSE".
   // Manual injection of PBXContainerItemProxy + PBXTargetDependency into
   // the project hash restores the expected pbxproj structure.
-  // NOTE: we do NOT add an "Embed App Extensions" build phase here —
-  // the xcode library creates inconsistent file references that cause
-  // CocoaPods' post_install to crash. Xcode auto-creates the embed phase
-  // when the user opens the project and sees the dependency.
+  // addTarget already creates the PlugIns copy phase on the first target.
+  // A second embed phase here would copy the same .appex twice.
   // Discovered: F3 Round 3, Check 3 smoke-app integration (2026-04).
   const hostUuid = findHostTarget(proj, parentTargetName);
   if (hostUuid) {
@@ -252,11 +249,18 @@ function addTargetDependencyManual(
   extensionUuid: string,
   extensionName: string,
 ): void {
+  const objects = (proj as any).hash.project.objects;
+  const hostTarget = objects.PBXNativeTarget[hostUuid];
+  if (
+    hostTarget.dependencies.some(
+      (ref: { value: string }) =>
+        objects.PBXTargetDependency?.[ref.value]?.target === extensionUuid,
+    )
+  )
+    return;
+
   const proxyUuid = genUuid();
   const depUuid = genUuid();
-
-  const objects = (proj as any).hash.project.objects;
-
   const rootObject = (proj as any).hash.project.rootObject as string;
 
   if (!objects.PBXContainerItemProxy) objects.PBXContainerItemProxy = {};
@@ -277,10 +281,7 @@ function addTargetDependencyManual(
   };
   objects.PBXTargetDependency[depUuid + '_comment'] = 'PBXTargetDependency';
 
-  const hostTarget = objects.PBXNativeTarget[hostUuid];
-  if (hostTarget && Array.isArray(hostTarget.dependencies)) {
-    hostTarget.dependencies.push({ value: depUuid, comment: 'PBXTargetDependency' });
-  }
+  hostTarget.dependencies.push({ value: depUuid, comment: 'PBXTargetDependency' });
 }
 
 function stripRnfbInfoPlistInputPath(proj: XcodeProject, hostUuid: string): void {

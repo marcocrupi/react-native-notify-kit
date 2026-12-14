@@ -86,7 +86,8 @@ describe('stable Xcode compatibility layer', () => {
     fs.writeFileSync(filename, project.writeSync());
     const parsed = xcode.project(filename);
     parsed.parseSync();
-    expect(detectIosProject(directory).parentTargetName).toBe('Acme App (Beta)');
+    // An explicit host still works in the patcher. The CLI must not guess one.
+    expect(() => detectIosProject(directory)).toThrow(/one application/);
     const serialized = parsed.writeSync();
     const fileRefs = (parsed as any).hash.project.objects.PBXFileReference;
     const newSource = Object.values(fileRefs).find(

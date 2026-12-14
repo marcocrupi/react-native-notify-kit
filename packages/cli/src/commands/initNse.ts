@@ -8,7 +8,7 @@ import {
   validateNseTargetName,
 } from '../lib/initNseCore';
 import { writeTemplates } from '../lib/writeTemplates';
-import { patchPodfile } from '../lib/patchPodfile';
+import { patchPodfileForNotifyKitNse } from '../lib/patchPodfile';
 import { patchXcodeProject } from '../lib/patchXcodeProject';
 import * as logger from '../lib/logger';
 
@@ -38,7 +38,7 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
     validateNseBundleSuffix(bundleSuffix);
   } catch (e: unknown) {
     logger.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
+    return process.exit(1);
   }
 
   // 1. Detect project
@@ -47,7 +47,7 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
     projectInfo = detectIosProject(opts.iosPath);
   } catch (e: unknown) {
     logger.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
+    return process.exit(1);
   }
 
   const absIosDir = path.resolve(projectInfo.iosDir);
@@ -73,7 +73,49 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
   // 3. Check existing NSE — check BOTH filesystem AND pbxproj (Rule F3)
   const targetDir = path.join(projectInfo.iosDir, targetName);
   const dirExists = fs.existsSync(targetDir);
-  const pbxprojHasTarget = checkPbxprojTarget(projectInfo.pbxprojPath, targetName);
+  let pbxprojHasTarget;
+
+  // Check legacy topology before even suggesting --force. Keep the validated
+  // patch for the write phase so the two paths cannot choose different hosts.
+  const podfilePath = path.join(absIosDir, 'Podfile');
+  let podfile;
+  try {
+    if (!fs.existsSync(podfilePath))
+      throw new Error('Missing Podfile. Set up CocoaPods or configure the NSE manually.');
+    if (
+      /^\.+$/.test(targetName) ||
+      targetName.toLowerCase() === projectInfo.parentTargetName.toLowerCase()
+    ) {
+      throw new Error('The NSE target name must differ from the host application.');
+    }
+    let packagePathFromIos: string | undefined;
+    try {
+      const manifest = require.resolve('react-native-notify-kit/package.json', {
+        paths: [absIosDir],
+      });
+      packagePathFromIos = path.relative(absIosDir, path.dirname(manifest));
+    } catch {
+      // Retain the conventional relative path when scaffolding before install.
+    }
+    podfile = patchPodfileForNotifyKitNse(fs.readFileSync(podfilePath, 'utf8'), {
+      targetName,
+      hostName: projectInfo.parentTargetName,
+      packagePathFromIos,
+    });
+    pbxprojHasTarget = checkPbxprojTarget(projectInfo.pbxprojPath, targetName, force);
+    if (force && dirExists) {
+      for (const file of [targetDir, ...templatePaths(targetDir, targetName)]) {
+        if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          throw new Error(`Refusing to overwrite a linked NSE path: ${file}. Review it manually.`);
+        }
+      }
+    }
+  } catch (e: unknown) {
+    logger.error(
+      `Failed during NSE Podfile preflight: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return process.exit(2);
+  }
 
   if ((dirExists || pbxprojHasTarget) && !force) {
     const where =
@@ -86,19 +128,7 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
       `NSE target '${targetName}' already exists in ${where}.\n` +
         '  Use --force to overwrite or --target-name to use a different name.',
     );
-    process.exit(1);
-  }
-
-  // Validate all Podfile changes before --force can overwrite consumer NSE
-  // templates, and before a dry run reports a configuration as repairable.
-  const podfilePath = path.join(projectInfo.iosDir, 'Podfile');
-  try {
-    if (fs.existsSync(podfilePath)) patchPodfile(podfilePath, targetName, true);
-  } catch (e: unknown) {
-    logger.error(
-      `Failed during NSE Podfile preflight: ${e instanceof Error ? e.message : String(e)}`,
-    );
-    return process.exit(2);
+    return process.exit(1);
   }
 
   if (dryRun) {
@@ -119,12 +149,17 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
   const templateDirCreated = !dirExists; // Track if WE created the dir (for rollback)
   const bakSuffix = `.bak.${process.pid}.${Date.now()}`;
 
+  // Only the three files managed by writeTemplates are in scope for --force.
+  const templateBackups = new Map<string, Buffer | null>();
   try {
-    if (fs.existsSync(podfilePath)) {
-      const podfileBackup = podfilePath + bakSuffix;
-      fs.copyFileSync(podfilePath, podfileBackup);
-      backups.push({ original: podfilePath, backup: podfileBackup });
+    if (dirExists) {
+      for (const file of templatePaths(targetDir, targetName)) {
+        templateBackups.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+      }
     }
+    const podfileBackup = podfilePath + bakSuffix;
+    fs.copyFileSync(podfilePath, podfileBackup);
+    backups.push({ original: podfilePath, backup: podfileBackup });
 
     const pbxprojBackup = projectInfo.pbxprojPath + bakSuffix;
     fs.copyFileSync(projectInfo.pbxprojPath, pbxprojBackup);
@@ -141,16 +176,11 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
       logger.success(`Created ${f}`);
     }
 
-    // 6. Patch Podfile
-    if (fs.existsSync(podfilePath)) {
-      const patched = patchPodfile(podfilePath, targetName, dryRun);
-      if (patched) {
-        logger.success(`Updated ${podfilePath} (added ${targetName} target)`);
-      } else {
-        logger.info(`Podfile already contains ${targetName} target (skipped)`);
-      }
+    if (podfile.didChange) {
+      fs.writeFileSync(podfilePath, podfile.contents, 'utf8');
+      logger.success(`Updated ${podfilePath}`);
     } else {
-      logger.warn('No Podfile found — skipping Podfile patch');
+      logger.info(`Podfile already contains ${targetName} target (skipped)`);
     }
 
     // 7. Patch .pbxproj
@@ -191,6 +221,10 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
       fs.rmSync(targetDir, { recursive: true, force: true });
       logger.warn(`Removed ${targetDir} (rollback)`);
     }
+    for (const [file, contents] of templateBackups) {
+      if (contents === null) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, contents);
+    }
     for (const { original, backup } of backups) {
       if (fs.existsSync(backup)) {
         fs.copyFileSync(backup, original);
@@ -203,18 +237,67 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
   }
 }
 
-function checkPbxprojTarget(pbxprojPath: string, targetName: string): boolean {
-  try {
-    const proj = xcode.project(pbxprojPath);
-    proj.parseSync();
-    const targets = proj.pbxNativeTargetSection();
-    for (const [, value] of Object.entries(targets)) {
-      if (typeof value !== 'object') continue;
-      const name = String((value as Record<string, unknown>).name ?? '').replace(/"/g, '');
-      if (name === targetName) return true;
+function templatePaths(directory: string, name: string): string[] {
+  return ['NotificationService.swift', 'Info.plist', `${name}.entitlements`].map(file =>
+    path.join(directory, file),
+  );
+}
+
+function checkPbxprojTarget(pbxprojPath: string, targetName: string, force: boolean): boolean {
+  const proj = xcode.project(pbxprojPath);
+  proj.parseSync();
+  const objects = (proj as any).hash.project.objects;
+  const matches = Object.entries(proj.pbxNativeTargetSection()).filter(
+    ([, value]) =>
+      typeof value === 'object' &&
+      String((value as Record<string, unknown>).name ?? '')
+        .replace(/"/g, '')
+        .toLowerCase() === targetName.toLowerCase(),
+  );
+  if (matches.length) {
+    const [uuid, value] = matches[0];
+    const target = value as Record<string, unknown>;
+    const name = String(target.name ?? '').replace(/"/g, '');
+    if (
+      matches.length !== 1 ||
+      name !== targetName ||
+      String(target.productType).replace(/"/g, '') !== 'com.apple.product-type.app-extension'
+    ) {
+      throw new Error(`Conflicting Xcode target '${name}'. Choose a unique NSE name.`);
     }
-  } catch {
-    // If we can't parse, let the later patchXcodeProject step handle the error
+    if (!force) return true;
+    const host = proj.getFirstTarget().firstTarget;
+    const destinations: string[] = [];
+    for (const ref of Array.isArray(host.buildPhases) ? host.buildPhases : []) {
+      const phase = objects.PBXCopyFilesBuildPhase?.[ref.value];
+      for (const file of phase?.files ?? []) {
+        if (objects.PBXBuildFile?.[file.value]?.fileRef === target.productReference) {
+          destinations.push(String(phase.dstSubfolderSpec));
+        }
+      }
+    }
+    if (
+      !Array.isArray(host.dependencies) ||
+      !host.dependencies.some(ref => objects.PBXTargetDependency?.[ref.value]?.target === uuid) ||
+      !target.productReference ||
+      destinations.length !== 1 ||
+      destinations[0] !== '13' // PlugIns
+    ) {
+      throw new Error(`Verify the host dependency and embedding for '${name}' manually.`);
+    }
+    return true;
+  }
+
+  // The writer selects build settings by PRODUCT_NAME and the first phase
+  // called Copy Files. Do not let either selector capture a consumer object.
+  for (const config of Object.values(proj.pbxXCBuildConfigurationSection())) {
+    const settings = (config as { buildSettings?: Record<string, string> }).buildSettings;
+    if (settings?.PRODUCT_NAME?.replace(/"/g, '') === targetName) {
+      throw new Error(`Existing Xcode product '${targetName}'. Choose a unique NSE name.`);
+    }
+  }
+  if (Object.values(objects.PBXCopyFilesBuildPhase ?? {}).includes('Copy Files')) {
+    throw new Error('Existing Xcode Copy Files phase. Configure NSE embedding manually.');
   }
   return false;
 }
