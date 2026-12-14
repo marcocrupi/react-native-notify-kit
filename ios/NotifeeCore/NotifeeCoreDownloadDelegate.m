@@ -17,13 +17,22 @@
 
 #import "NotifeeCoreDownloadDelegate.h"
 
+@interface NotifeeCoreDownloadDelegate ()
+@property(readwrite, getter=isDone) BOOL done;
+@end
+
 @implementation NotifeeCoreDownloadDelegate
 @synthesize error, response, done;
 
 - (void)URLSession:(NSURLSession *)session
           dataTask:(NSURLSessionDataTask *)dataTask
     didReceiveData:(NSData *)data {
-  [outputHandle writeData:data];
+  if (error) return;
+  NSError *writeError = nil;
+  if (![outputHandle writeData:data error:&writeError]) {
+    error = writeError;
+    [dataTask cancel];
+  }
 }
 
 - (void)URLSession:(NSURLSession *)session
@@ -40,28 +49,37 @@
   completionHandler(NSURLSessionResponseAllow);
 }
 
-- (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(NSError *)anError {
-  error = anError;
-  done = YES;
+// Callbacks run on the session's serial delegate queue. Publish through the atomic
+// accessor only after the staging file and the task result are final.
+- (void)finishWithError:(NSError *)taskError {
+  if (self.isDone) return;
+  NSError *closeError = nil;
+  [outputHandle closeAndReturnError:&closeError];
+  error = error ?: taskError ?: closeError;
+  self.done = YES;
+}
 
-  [outputHandle closeFile];
+- (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(NSError *)anError {
+  [self finishWithError:anError];
 }
 
 - (void)URLSession:(NSURLSession *)session
                     task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)anError {
-  done = YES;
-  error = anError;
-  [outputHandle closeFile];
+  [self finishWithError:anError];
 }
 
 - (id)initWithFilePath:(NSString *)path {
   if (self = [super init]) {
-    if ([[NSFileManager defaultManager] fileExistsAtPath:path])
-      [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-
-    [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+    // Only the creator of this staging file may remove it on failure.
+    if (![[NSData data] writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]) {
+      return nil;
+    }
     outputHandle = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!outputHandle) {
+      [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+      return nil;
+    }
   }
   return self;
 }

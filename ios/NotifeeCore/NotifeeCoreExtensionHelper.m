@@ -18,6 +18,7 @@
 #import "NotifeeCoreExtensionHelper.h"
 #import "Intents/Intents.h"
 #import "NotifeeCore.h"
+#import "NotifeeCoreMediaValidation.h"
 #import "NotifeeCoreUtil.h"
 
 static NSString *const kNoExtension = @"";
@@ -542,7 +543,6 @@ static BOOL IsFcmTransportKey(NSString *key) {
 - (void)loadAttachment:(NSDictionary *)attachmentDict
      completionHandler:(void (^)(UNNotificationAttachment *))completionHandler {
   @try {
-    __block UNNotificationAttachment *attachment = nil;
     NSString *attachmentIdentifier = attachmentDict[@"id"];
     NSURL *attachmentURL = [NSURL URLWithString:attachmentDict[@"url"]];
 
@@ -554,49 +554,43 @@ static BOOL IsFcmTransportKey(NSString *key) {
     config.timeoutIntervalForRequest = 25.0;
     config.timeoutIntervalForResource = 25.0;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
-    [[session downloadTaskWithURL:attachmentURL
-                completionHandler:^(NSURL *temporaryFileLocation, NSURLResponse *response,
-                                    NSError *error) {
-                  if (error != nil) {
-                    NSLog(@"NotifeeCoreExtensionHelper: An exception occurred while "
-                          @"attempting to download "
-                          @"image with URL %@: "
-                          @"%@",
-                          attachmentURL, error);
-                    completionHandler(attachment);
-                    return;
-                  }
+    [[session
+        downloadTaskWithURL:attachmentURL
+          completionHandler:^(NSURL *temporaryFileLocation, NSURLResponse *response,
+                              NSError *error) {
+            error = error ?: NotifeeCoreHTTPError(response)
+                                ?: NotifeeCoreDownloadedFileError(temporaryFileLocation.path);
+            if (error) {
+              // Foundation owns the temporary file until a successful move.
+              NSLog(@"NotifeeCoreExtensionHelper: Media download failed: %@", error);
+              completionHandler(nil);
+              return;
+            }
 
-                  NSFileManager *fileManager = [NSFileManager defaultManager];
-                  NSString *fileExtension = [self fileExtensionForResponse:response];
-                  NSURL *localURL =
-                      [NSURL fileURLWithPath:[temporaryFileLocation.path
-                                                 stringByAppendingString:fileExtension]];
-                  [fileManager moveItemAtURL:temporaryFileLocation toURL:localURL error:&error];
-                  if (error) {
-                    NSLog(@"NotifeeCoreExtensionHelper: Failed to move the image "
-                          @"file to local location: "
-                          @"%@, error %@",
-                          localURL, error);
-                    completionHandler(attachment);
-                    return;
-                  }
+            NSFileManager *fileManager = [NSFileManager defaultManager];
+            NSString *fileExtension = [self fileExtensionForResponse:response];
+            NSURL *localURL = [NSURL
+                fileURLWithPath:[temporaryFileLocation.path stringByAppendingString:fileExtension]];
+            if (![fileManager moveItemAtURL:temporaryFileLocation toURL:localURL error:&error]) {
+              NSLog(@"NotifeeCoreExtensionHelper: Failed to move attachment: %@", error);
+              completionHandler(nil);
+              return;
+            }
 
-                  attachment = [UNNotificationAttachment
-                      attachmentWithIdentifier:attachmentIdentifier
-                                           URL:localURL
-                                       options:[NotifeeCoreUtil
-                                                   attachmentOptionsFromDictionary:attachmentDict]
-                                         error:&error];
-                  if (error) {
-                    NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment "
-                          @"with URL: %@, error %@",
-                          localURL, error);
-                    completionHandler(attachment);
-                    return;
-                  }
-                  completionHandler(attachment);
-                }] resume];
+            UNNotificationAttachment *attachment = [UNNotificationAttachment
+                attachmentWithIdentifier:attachmentIdentifier
+                                     URL:localURL
+                                 options:[NotifeeCoreUtil
+                                             attachmentOptionsFromDictionary:attachmentDict]
+                                   error:&error];
+            if (!attachment || error) {
+              [fileManager removeItemAtURL:localURL error:NULL];
+              NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@", error);
+              completionHandler(nil);
+              return;
+            }
+            completionHandler(attachment);
+          }] resume];
   } @catch (NSException *exception) {
     NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@, error "
           @"%@",

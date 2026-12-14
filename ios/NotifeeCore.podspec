@@ -15,4 +15,5 @@ Pod::Spec.new do |s|
 
   s.ios.deployment_target   = '15.1'
   s.source_files             = 'NotifeeCore/*.{h,m}'
+  s.private_header_files     = 'NotifeeCore/NotifeeCoreMediaValidation.h'
 end

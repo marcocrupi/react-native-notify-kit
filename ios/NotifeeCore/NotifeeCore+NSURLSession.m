@@ -17,6 +17,7 @@
 
 #import "NotifeeCore+NSURLSession.h"
 #import "NotifeeCoreDownloadDelegate.h"
+#import "NotifeeCoreMediaValidation.h"
 
 static NSTimeInterval const kNotifeeAttachmentDownloadTimeoutInterval = 25.0;
 
@@ -45,6 +46,14 @@ static NSTimeInterval const kNotifeeAttachmentDownloadTimeoutInterval = 25.0;
   NotifeeCoreDownloadDelegate *delegate =
       [[NotifeeCoreDownloadDelegate alloc] initWithFilePath:localPath];
 
+  if (!delegate) {
+    if (error)
+      *error = [NSError errorWithDomain:NSURLErrorDomain
+                                   code:NSURLErrorCannotCreateFile
+                               userInfo:nil];
+    return nil;
+  }
+
   NSURLSession *session =
       [NSURLSession sessionWithConfiguration:[self attachmentDownloadSessionConfiguration]
                                     delegate:delegate
@@ -60,9 +69,11 @@ static NSTimeInterval const kNotifeeAttachmentDownloadTimeoutInterval = 25.0;
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
   }
 
-  NSError *delegateError = [delegate error];
-  if (delegateError != nil) {
-    if (error) *error = delegateError;
+  NSError *failure = delegate.error ?: NotifeeCoreHTTPError(delegate.response)
+                                   ?: NotifeeCoreDownloadedFileError(localPath);
+  if (failure) {
+    [NSFileManager.defaultManager removeItemAtPath:localPath error:NULL];
+    if (error) *error = failure;
     return nil;
   }
 

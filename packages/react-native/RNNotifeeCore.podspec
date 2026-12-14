@@ -26,6 +26,7 @@ Pod::Spec.new do |s|
   else
     s.subspec "NotifeeCore" do |ss|
       ss.source_files = "ios/NotifeeCore/*.{h,mm,m}"
+      ss.private_header_files = "ios/NotifeeCore/NotifeeCoreMediaValidation.h"
     end
   end
 

@@ -220,15 +220,12 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
                              URL:url
                          options:[self attachmentOptionsFromDictionary:attachmentDict]
                            error:&error];
-    if (error != nil) {
-      NSLog(@"NotifeeCore: An error occurred whilst trying to resolve an "
-            @"attachment %@: %@",
-            attachmentDict, error);
+    if (!attachment || error) {
+      if (NotifeeCoreIsRemoteURLString(urlString)) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+      }
+      NSLog(@"NotifeeCore: Failed to create attachment: %@", error);
       return nil;
-    } else if (attachment == nil) {
-      NSLog(@"NotifeeCore: Failed resolving an attachment %@: data at URL is "
-            @"not a supported type.",
-            attachmentDict);
     }
 
     return attachment;
@@ -283,8 +280,9 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
   NSString *tempDestination =
       [localDirectoryPaths[0] stringByAppendingPathComponent:newCachedFileName];
 
+  BOOL ownsStaging = NO;
   @try {
-    NSError *error;
+    NSError *error = nil;
 
     // Apple gives us a suggested file name which can be used to infer the file
     // extension
@@ -297,6 +295,7 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       return nil;
     }
 
+    ownsStaging = YES;
     // Rename the recently downloaded file to include its file extension
     NSFileManager *fileManager = [NSFileManager defaultManager];
 
@@ -307,26 +306,24 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       NSLog(@"NotifeeCore: Failed to determine file extension for attachment "
             @"with URL %@ and suggested filename %@",
             urlString, suggestedFilename);
-      [fileManager removeItemAtPath:tempDestination error:nil];
       return nil;
     }
 
-    NSString *localFilePath =
-        [localDirectoryPaths[0] stringByAppendingPathComponent:newCachedFileName];
-
-    localFilePath = [localFilePath stringByAppendingString:fileExtension];
-    NSURL *localURL = [NSURL fileURLWithPath:localFilePath];
-
-    [fileManager moveItemAtPath:tempDestination toPath:localFilePath error:&error];
-
-    // Returns the local cached path to attachment
-    return localURL;
+    NSString *localFilePath = [tempDestination stringByAppendingString:fileExtension];
+    if (![fileManager moveItemAtPath:tempDestination toPath:localFilePath error:&error]) {
+      NSLog(@"NotifeeCore: Failed to move attachment: %@", error);
+      return nil;
+    }
+    ownsStaging = NO;
+    return [NSURL fileURLWithPath:localFilePath];
   } @catch (NSException *exception) {
     NSLog(@"NotifeeCore: An exception occured while attempting to download "
           @"attachment with URL %@: "
           @"%@",
           urlString, exception);
     return nil;
+  } @finally {
+    if (ownsStaging) [NSFileManager.defaultManager removeItemAtPath:tempDestination error:NULL];
   }
 }
 
@@ -1459,10 +1456,21 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
                                                  sender:senderPerson
                                             attachments:nil];
 
+    INImage *groupAvatarImage = nil;
     if (groupAvatarURL != nil) {
-      INImage *groupAvatarImage = [INImage imageWithURL:groupAvatarURL];
+      groupAvatarImage = [INImage imageWithURL:groupAvatarURL];
+      if (groupAvatarImage)
+        [intent setImage:groupAvatarImage forParameterNamed:@"speakableGroupName"];
+    }
 
-      [intent setImage:groupAvatarImage forParameterNamed:@"speakableGroupName"];
+    // A shared download remains in use if either image factory succeeded.
+    if (senderAvatarURL && !avatar && NotifeeCoreIsRemoteURLString(senderAvatarValue) &&
+        (!sharesAvatar || !groupAvatarImage)) {
+      [NSFileManager.defaultManager removeItemAtURL:senderAvatarURL error:NULL];
+    }
+    if (!sharesAvatar && groupAvatarURL && !groupAvatarImage &&
+        NotifeeCoreIsRemoteURLString(groupAvatarValue)) {
+      [NSFileManager.defaultManager removeItemAtURL:groupAvatarURL error:NULL];
     }
 
     return intent;
