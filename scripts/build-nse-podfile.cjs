@@ -10,13 +10,16 @@ const prettier = require('prettier');
 const root = path.resolve(__dirname, '../packages/react-native/plugin');
 
 async function main() {
+  // The ownership probe builds in a fresh directory, leaving tracked JS untouched.
+  const output =
+    process.argv[2] === '--out-dir' ? path.resolve(process.argv[3]) : path.join(root, 'build');
   for (const name of [
     'shared/nse/notifeeExtensionFlag',
     'shared/nse/patchPodfile',
     'ios/withNotifyKitIosNsePodfile',
   ]) {
     const source = path.join(root, 'src', `${name}.ts`);
-    const target = path.join(root, 'build', `${name}.js`);
+    const target = path.join(output, `${name}.js`);
     const compiled = ts.transpileModule(fs.readFileSync(source, 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
       fileName: source,
@@ -38,6 +41,7 @@ async function main() {
       if (fs.readFileSync(target, 'utf8') !== formatted)
         throw new Error(`Stale generated module: ${target}`);
     } else {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, formatted);
     }
   }

@@ -8,18 +8,54 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const repo = path.resolve(__dirname, '..');
-const expo = require('../packages/react-native/plugin/build/shared/nse/patchPodfile');
-const cli = require('../packages/cli/dist/lib/patchPodfile');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notifee-issue95-pods-'));
+console.log(`Evidence: ${root}`);
+
+// Use the same compiler and flags as npm staging. Neither import can fall back
+// to an ignored dist or the checked-in plugin build, even after a failed build.
+const cliDir = path.join(repo, 'packages/cli');
+const tsc = require.resolve('typescript/bin/tsc', { paths: [cliDir] });
+const cliOutput = path.join(root, 'cli');
+const expoOutput = path.join(root, 'expo');
+execFileSync(
+  process.execPath,
+  [
+    tsc,
+    '--project',
+    'tsconfig.json',
+    '--outDir',
+    cliOutput,
+    '--sourceMap',
+    'false',
+    '--declaration',
+    'false',
+  ],
+  { cwd: cliDir, stdio: 'inherit' },
+);
+execFileSync(
+  process.execPath,
+  [path.join(repo, 'scripts/build-nse-podfile.cjs'), '--out-dir', expoOutput],
+  { stdio: 'inherit' },
+);
+const expo = require(path.join(expoOutput, 'shared/nse/patchPodfile.js'));
+const cli = require(path.join(cliOutput, 'lib/patchPodfile.js'));
+
 const pkg = path.join(root, 'package');
 fs.mkdirSync(pkg);
-for (const entry of ['package.json', 'RNNotifee.podspec', 'RNNotifeeCore.podspec', 'ios']) {
+for (const entry of [
+  'package.json',
+  'RNNotifee.podspec',
+  'RNNotifeeCore.podspec',
+  'ios/RNNotifee',
+]) {
   fs.cpSync(path.join(repo, 'packages/react-native', entry), path.join(pkg, entry), {
     recursive: true,
   });
 }
+fs.cpSync(path.join(repo, 'ios/NotifeeCore'), path.join(pkg, 'ios/NotifeeCore'), {
+  recursive: true,
+});
 const results = [];
-console.log(`Evidence: ${root}`);
 for (const placement of ['topLevel', 'cli']) {
   for (const linkage of ['dynamic', 'static', 'none']) {
     const framework = linkage === 'none' ? '' : `  use_frameworks! :linkage => :${linkage}\n`;
@@ -76,5 +112,6 @@ for (const placement of ['topLevel', 'cli']) {
     }
   }
 }
+assert.equal(results.length, 18, 'Incomplete NSE ownership matrix');
 fs.writeFileSync(path.join(root, 'matrix.json'), JSON.stringify(results, null, 2) + '\n');
 console.log(`PASS ${results.length} CocoaPods installations; graph evidence at ${root}`);

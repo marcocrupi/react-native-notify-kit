@@ -42,6 +42,7 @@ when compiled workspace outputs are needed.
 
 ```bash
 yarn test:build-tooling          # Workspace scheduling, release-path and SPM packaging regression tests
+node scripts/test-ios-nse-pod-ownership.cjs # 18 CocoaPods installs for the CLI and Expo Podfiles
 bash scripts/test-ios-spm-nse.sh # Swift package NSE builds and fixtures (macOS + Xcode)
 yarn tests_rn:test              # Jest unit tests
 yarn tests_rn:test-watch        # Jest watch mode
@@ -50,6 +51,14 @@ yarn test:core:android          # Android JUnit tests (via smoke app Gradle; JDK
 yarn smoke:android              # Run smoke app on Android device/emulator
 yarn smoke:ios                  # Run smoke app on iOS simulator
 ```
+
+Run the ownership test after immutable install. It compiles the CLI and Expo
+Podfile modules into a fresh temporary directory and copies the canonical iOS
+core there. The printed directory contains the outputs, Podfiles and matrix.
+CI uses Ruby 3.3 with CocoaPods 1.16.2 on Linux. Locally, Ruby must load
+`cocoapods` and `xcodeproj` (set `NOTIFEE_TEST_RUBY` for the probe if needed).
+A cold CocoaPods install may contact the specs CDN. This checks pod ownership
+with the React Native graph stubbed. Native builds are separate.
 
 ### Lint & Validate
 
@@ -131,6 +140,38 @@ After modifying native core code, you MUST rebuild before testing:
 ## Release Process
 
 Release configuration is defined via semantic-release (`.releaserc`) and path-filtered to React Native, CLI, and package staging source changes (`.releaserc.react-native-path-filter.js`). This fork does not currently include a dedicated GitHub Actions publish workflow.
+
+For a local packaging check, start at the root of a clean disposable copy
+with a supported Node version, its npm and Corepack. Keep npm lifecycle scripts
+enabled. Run the entire block so a failed step stops the check.
+
+```bash
+(
+  set -e
+  export COREPACK_DEFAULT_TO_LATEST=0
+  export npm_config_workspaces_update=false
+  command -v corepack >/dev/null || { echo 'Corepack required for Yarn 4.6.0' >&2; exit 1; }
+  [ "$(corepack yarn --version)" = '4.6.0' ] || { echo 'Expected Yarn 4.6.0 via Corepack' >&2; exit 1; }
+  corepack yarn install --immutable
+  corepack yarn prepare
+  corepack yarn exec npm pack ./packages/react-native --foreground-scripts --ignore-scripts=false
+  test ! -e packages/.cli-pack-transaction
+  test ! -e packages/react-native/cli
+)
+```
+
+Check the new archive and the prepack, prepare and postpack logs. Discard a
+failed copy, including any previous archives or partial staging. For offline
+checks, populate the Corepack, Yarn and npm caches first. Direct npm invocation
+can miss Yarn or pick up a global version.
+
+The subshell's settings expire at the closing parenthesis. For a separately
+authorized release, repeat both exports and the Corepack checks in the release
+shell and start the process via `corepack yarn exec` from the root. The npm
+plugin prefers a local npm executable, which can differ from the shell's npm.
+Verify both tools. Keep `npm_config_workspaces_update=false` for the plugin's
+version step. Otherwise npm can write the new version and then fail when it
+tries to update the Yarn `workspace:*` dependencies in the smoke apps.
 
 ## Commit Conventions
 

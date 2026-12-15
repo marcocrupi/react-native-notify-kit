@@ -47,10 +47,13 @@ jobs:
     name: TypeScript Build Validation
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
+          persist-credentials: false
       - name: Enable Corepack
         run: corepack enable
       - uses: actions/setup-node@v6
@@ -68,6 +71,15 @@ jobs:
         run: cd packages/react-native && npx genversion --es6 --semi src/version.ts
       - name: Lint
         run: yarn validate:all:ts
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install CocoaPods for the NSE fixtures
+        run: gem install cocoapods -v 1.16.2 --no-document
+      - name: Verify CLI and Expo NSE pod ownership
+        env:
+          COCOAPODS_DISABLE_STATS: 'true'
+        run: node scripts/test-ios-nse-pod-ownership.cjs
 
   typedoc:
     name: TypeDoc Generation
