@@ -1500,7 +1500,7 @@ If the cycle persists, update Notify Kit. For Expo, run a clean prebuild. For an
 ### iOS attachment metadata exists but the attachment is not visible
 
 - Confirm every attachment URL is HTTPS. The server SDK rejects non-HTTPS iOS attachment URLs.
-- Confirm the URL is reachable by the device without app authentication. The NSE only tries the first attachment. A final HTTP status outside 200–299 or a missing or empty download causes that media to be omitted.
+- Confirm the URL is reachable by the device without app authentication. The NSE only tries the first attachment. Serve the complete file. The NSE skips failed, incomplete or recognizably invalid downloads and ignores late results. See [iOS media handling](/react-native/ios/appearance#attachments).
 - Check NSE logs in Console.app by filtering for process `NotifyKitNSE`.
 - Inspect `getDisplayedNotifications()` for `ios.attachments` metadata. Metadata proves the NotifyKit payload path ran, but visual lock-screen/banner rendering still depends on iOS attachment download and presentation rules.
 

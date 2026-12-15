@@ -47,5 +47,5 @@ for file in "$ios"/NotifeeCore/*.m; do
 done
 xcrun clang++ -std=c++17 "${flags[@]}" "$build"/*.o "$ios/RNNotifee/NotifeeApiModule.mm" \
   ios/NotifeeCoreTests/NotifeeCoreEventsHarness.mm -framework UIKit -framework CoreGraphics \
-  -framework Foundation -framework UserNotifications -framework Intents -o "$build/events"
+  -framework Foundation -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications -framework Intents -o "$build/events"
 "$build/events" "$@"

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **iOS**: Notifications skip unreadable downloaded images, recognizably invalid audio or video downloads, and HTTP 206 responses that cannot be verified as complete. Other usable media and notification text are preserved.
+- **iOS**: The notification service extension discards unused attachment and avatar downloads that finish too late, keeping files accepted for delivery.
 - **iOS**: A successful immediate `displayNotification()` now emits one `DELIVERED` event during cold start, even when iOS also calls the presentation delegate. Separate calls with the same ID still emit separate events.
 - **iOS**: `getInitialNotification()` now resolves to `null` when no interaction is available or after it has been consumed. Concurrent callers each receive a result, with the interaction returned only once.
 - **iOS**: Bare `init-nse` now generates a separate CocoaPods target so static-library builds link `NotifeeExtensionHelper`. It preserves global linkage and mirrors supported local framework modes. Existing nested extensions need a [manual Podfile migration](docs/fcm-mode.mdx#migrate-an-existing-bare-cocoapods-extension). `--force` refuses these targets before overwriting files.

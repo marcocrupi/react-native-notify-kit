@@ -122,7 +122,7 @@ xcrun --sdk macosx clang \
   "$BUILDER_SOURCE" \
   "$HARNESS_SOURCE" \
   -framework Foundation \
-  -framework UserNotifications \
+  -framework CoreGraphics -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications \
   -framework Intents \
   -o "$OUTPUT_BINARY"
 

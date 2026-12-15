@@ -39,7 +39,7 @@ xcrun --sdk macosx clang \
   -framework Foundation \
   -framework Intents \
   -framework UIKit \
-  -framework UserNotifications \
+  -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications \
   -o "$OUTPUT_BINARY"
 
 "$OUTPUT_BINARY"

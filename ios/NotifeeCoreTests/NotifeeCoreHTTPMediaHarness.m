@@ -3,9 +3,11 @@
 #import <Intents/Intents.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "NotifeeCore+NSURLSession.h"
 #import "NotifeeCore.h"
 #import "NotifeeCoreDownloadDelegate.h"
+#import "NotifeeCoreExtensionHelper.h"
 #import "NotifeeCoreUtil.h"
 
 @interface NotifeeCore (HTTPMediaHarness)
@@ -27,6 +29,7 @@
 static NSString *cache;
 static NSString *scenario;
 static NSData *png;
+static NSString *typeHint;
 static BOOL injected;
 static NSString *collision;
 static NSURL *factoryFile;
@@ -34,6 +37,61 @@ static NSInteger transportCode;
 static BOOL optionsSeen;
 static NSInteger factoryCalls;
 static NSString *promotedPath;
+static dispatch_semaphore_t downloadReturned;
+static dispatch_block_t expire;
+static dispatch_time_t cutoff;
+static _Atomic(dispatch_time_t) clockValue;
+static atomic_int clockReads;
+static dispatch_semaphore_t releaseWorker;
+static dispatch_semaphore_t workerReady;
+
+// Let actual networking, promotion and factory run. Only move the clock at
+// publication, or fire the request's own finalizer before returning the object.
+static dispatch_time_t PublicationTime(void) {
+  if ([scenario hasSuffix:@"Before"]) return cutoff - 1;
+  return [scenario hasSuffix:@"At"] ? cutoff : cutoff + 1;
+}
+
+static void ControlDeadline(BOOL nse) {
+  clockValue = dispatch_time(DISPATCH_TIME_NOW, 0);
+  cutoff = dispatch_time(clockValue, 20 * NSEC_PER_SEC);
+  if (!nse) {
+    Method now = class_getClassMethod(NotifeeCoreUtil.class,
+                                      NSSelectorFromString(@"communicationAvatarCurrentTime"));
+    if ([scenario isEqual:@"deadlineAbandoned"]) {
+      // Pause after the worker observed a pre-cutoff time. The caller must
+      // return at its real deadline without waiting for this worker.
+      cutoff = dispatch_time(clockValue, 2 * NSEC_PER_SEC);
+      releaseWorker = dispatch_semaphore_create(0);
+      workerReady = dispatch_semaphore_create(0);
+    }
+    method_setImplementation(
+        now, imp_implementationWithBlock(^dispatch_time_t(id cls) {
+          if (atomic_fetch_add(&clockReads, 1) < 2) return clockValue;
+          if (releaseWorker) {
+            dispatch_semaphore_signal(workerReady);
+            if (dispatch_semaphore_wait(releaseWorker,
+                                        dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)))
+              abort();
+            return cutoff - 1;
+          }
+          return PublicationTime();
+        }));
+    return;
+  }
+  Class helper = NotifeeCoreExtensionHelper.class;
+  Method now = class_getInstanceMethod(helper, NSSelectorFromString(@"orchestrationCurrentTime"));
+  method_setImplementation(now, imp_implementationWithBlock(^dispatch_time_t(id obj) {
+                             return clockValue;
+                           }));
+  Method schedule = class_getInstanceMethod(
+      helper, NSSelectorFromString(@"scheduleOrchestrationFinalizerAtDeadline:block:"));
+  method_setImplementation(schedule, imp_implementationWithBlock(
+                                         ^(id obj, dispatch_time_t time, dispatch_block_t block) {
+                                           cutoff = time;
+                                           expire = [block copy];
+                                         }));
+}
 
 NSArray<NSString *> *MediaCache(NSSearchPathDirectory directory, NSSearchPathDomainMask mask,
                                 BOOL expand) {
@@ -84,12 +142,16 @@ static void ObserveDownloads(BOOL nse) {
           NSURLSessionTask *task =
               original(session, sel, url, ^(NSURL *file, NSURLResponse *response, NSError *error) {
                 transportCode = error.code;
-                promotedPath = [file.path stringByAppendingString:@".png"];
+                promotedPath = [file.path
+                    stringByAppendingPathExtension:response.suggestedFilename.pathExtension.length
+                                                       ? response.suggestedFilename.pathExtension
+                                                       : @"png"];
                 if ([scenario isEqual:@"missing"] && file)
                   injected = [[NSFileManager defaultManager] removeItemAtURL:file error:NULL];
                 if ([scenario isEqual:@"move"] && file)
                   Occupy([file.path stringByAppendingString:@".png"]);
                 callback(file, response, error);
+                dispatch_semaphore_signal(downloadReturned);
               });
           if ([scenario isEqual:@"cancel"]) CancelAfterGET(task);
           return task;
@@ -103,6 +165,30 @@ static void ObserveDownloads(BOOL nse) {
                                CancelAfterGET(task);
                                return task;
                              }));
+  }
+  if ([scenario isEqual:@"midCancel"]) {
+    SEL sel = @selector(URLSession:dataTask:didReceiveData:);
+    Method m = class_getInstanceMethod(NotifeeCoreDownloadDelegate.class, sel);
+    void (*original)(id, SEL, id, id, id) = (void *)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(
+                                    id delegate, id session, NSURLSessionTask *task, NSData *data) {
+                               original(delegate, sel, session, task, data);
+                               injected = data.length > 0 && ![delegate isDone];
+                               [task cancel];
+                             }));
+  }
+  if ([scenario isEqual:@"afterClose"]) {
+    SEL sel = @selector(URLSession:task:didCompleteWithError:);
+    Method m = class_getInstanceMethod(NotifeeCoreDownloadDelegate.class, sel);
+    void (*original)(id, SEL, id, id, id) = (void *)method_getImplementation(m);
+    method_setImplementation(
+        m, imp_implementationWithBlock(
+               ^(id delegate, id session, NSURLSessionTask *task, NSError *error) {
+                 original(delegate, sel, session, task, error);
+                 injected = !error && [delegate isDone];
+                 [task cancel];
+                 dispatch_semaphore_signal(downloadReturned);
+               }));
   }
   if (!nse && ([scenario isEqual:@"move"] || [scenario isEqual:@"missing"])) {
     SEL sel = @selector(URLSession:task:didCompleteWithError:);
@@ -131,13 +217,19 @@ static void ObserveFactories(void) {
                                               NSDictionary *options, NSError **error) {
         factoryCalls++;
         if ([identifier isEqual:@"asset"])
-          optionsSeen = [options[UNNotificationAttachmentOptionsTypeHintKey] isEqual:@"public.png"];
+          optionsSeen = [options[UNNotificationAttachmentOptionsTypeHintKey] isEqual:typeHint];
         if ([scenario hasPrefix:@"factory"]) {
           factoryFile = url;
           injected = [[NSData dataWithContentsOfURL:url] isEqual:png];
           return nil;
         }
-        return original(cls, sel, identifier, url, options, error);
+        id attachment = original(cls, sel, identifier, url, options, error);
+        if ([scenario hasPrefix:@"deadline"] && attachment) {
+          injected = [NSFileManager.defaultManager fileExistsAtPath:url.path];
+          clockValue = PublicationTime();
+          if ([scenario isEqual:@"deadlineDelivered"]) expire();
+        }
+        return attachment;
       }));
   if ([scenario hasPrefix:@"avatarNil"]) {
     Method image = class_getClassMethod(INImage.class, @selector(imageWithURL:));
@@ -227,8 +319,58 @@ static BOOL DelegateProbe(void) {
   return !probe.early && probe.closes == 1 && published && delegate.error == failure;
 }
 
+// Fire the real finalizer after INImage has consumed a successful avatar but
+// before the intent can be passed to the provider.
+static BOOL ExpireDuringIntent(NSString *sender, NSString *group) {
+  ControlDeadline(YES);
+  Method method = class_getClassMethod(INImage.class, @selector(imageWithURL:));
+  id (*make)(id, SEL, id) = (void *)method_getImplementation(method);
+  __block int images = 0;
+  method_setImplementation(method, imp_implementationWithBlock(^id(id cls, NSURL *url) {
+                             id image = make(cls, @selector(imageWithURL:), url);
+                             if (image && [[NSData dataWithContentsOfURL:url] isEqual:png])
+                               images++;
+                             if (images == 1) expire();
+                             return image;
+                           }));
+  __block int providers = 0;
+  Method provider = class_getInstanceMethod(UNNotificationContent.class,
+                                            @selector(contentByUpdatingWithProvider:error:));
+  method_setImplementation(provider,
+                           imp_implementationWithBlock(^id(id obj, id intent, NSError **err) {
+                             providers++;
+                             return nil;
+                           }));
+  NSDictionary *info = @{
+    @"sender" : @{@"id" : @"sender", @"displayName" : @"Sender", @"avatar" : sender},
+    @"groupName" : @"Group",
+    @"groupAvatar" : group,
+    @"conversationId" : @"same"
+  };
+  NSDictionary *options =
+      @{@"title" : @"Enriched",
+        @"body" : @"Message",
+        @"ios" : @{@"communicationInfo" : info}};
+  UNMutableNotificationContent *raw = [UNMutableNotificationContent new];
+  raw.userInfo = @{@"notifee_options" : options};
+  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"same"
+                                                                        content:raw
+                                                                        trigger:nil];
+  __block int calls = 0;
+  __block UNNotificationContent *result;
+  [NotifeeCore populateNotificationContent:request
+                               withContent:raw
+                        withContentHandler:^(UNNotificationContent *content) {
+                          calls++;
+                          result = content;
+                        }];
+  printf("calls=%d images=%d providers=%d\n", calls, images, providers);
+  return calls == 1 && images == 2 && providers == 0 && [result.title isEqual:@"Enriched"] &&
+         [result.body isEqual:@"Message"];
+}
+
 static BOOL CheckContent(NSString *mode, NSString *url, NSString *other, int expected) {
-  NSDictionary *media = @{@"url" : url, @"id" : @"asset", @"typeHint" : @"public.png"};
+  NSDictionary *media = @{@"url" : url, @"id" : @"asset", @"typeHint" : typeHint};
   NSMutableDictionary *ios = [@{@"badgeCount" : @7, @"attachments" : @[ media ]} mutableCopy];
   NSMutableDictionary *options = [@{
     @"title" : @"Enriched",
@@ -237,7 +379,7 @@ static BOOL CheckContent(NSString *mode, NSString *url, NSString *other, int exp
     @"data" : @{@"test" : @"metadata"},
     @"id" : @"note"
   } mutableCopy];
-  if ([scenario isEqual:@"mixed"]) {
+  if ([scenario hasPrefix:@"mixed"]) {
     ios[@"attachments"] =
         @[ media, @{@"url" : other, @"id" : @"rejected"}, @{@"url" : url, @"id" : @"last"} ];
   }
@@ -267,6 +409,20 @@ static BOOL CheckContent(NSString *mode, NSString *url, NSString *other, int exp
                           }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)))
       return NO;
+    if ([scenario hasPrefix:@"deadline"]) {
+      if (dispatch_semaphore_wait(downloadReturned,
+                                  dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
+        return NO;
+      expire();
+      BOOL remains = [NSFileManager.defaultManager fileExistsAtPath:promotedPath];
+      printf("promoted=%d retained=%d count=%lu calls=%d\n", injected, remains,
+             (unsigned long)result.attachments.count, calls);
+      if (!injected || remains != (expected != 0)) {
+        if (injected && remains)
+          [NSFileManager.defaultManager removeItemAtPath:promotedPath error:NULL];
+        return NO;
+      }
+    }
   } else if ([mode isEqual:@"local"]) {
     result = [NotifeeCore buildNotificationContent:options withTrigger:nil];
   } else {
@@ -290,7 +446,12 @@ static BOOL CheckContent(NSString *mode, NSString *url, NSString *other, int exp
             [result.badge isEqual:@7] && [result.userInfo[@"test"] isEqual:@"metadata"] &&
             (!nse || (calls == 1 && [result.userInfo[@"gcm.message_id"] isEqual:@"preserved"])) &&
             result.attachments.count == expected;
-  if (![scenario hasPrefix:@"factory"]) ok &= factoryCalls == expected;
+  if (![scenario hasPrefix:@"factory"] && ![scenario hasPrefix:@"deadline"] &&
+      ![scenario hasSuffix:@"Wav"] && ![scenario hasSuffix:@"Movie"] &&
+      ![scenario hasPrefix:@"mixed-html"] &&
+      ![@[ @"html", @"json", @"plain", @"random", @"header", @"truncated" ]
+          containsObject:scenario])
+    ok &= factoryCalls == expected;
   if (nse && expected == 0 && promotedPath && !collision) {
     ok &= ![NSFileManager.defaultManager fileExistsAtPath:promotedPath];
   }
@@ -319,11 +480,21 @@ int main(int argc, char **argv) {
     int expected = atoi(argv[6]);
     png = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"fixture"
                                                                        ofType:@"png"]];
+    BOOL audio = [scenario isEqual:@"audio"];
+    if (audio)
+      png = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"fixture"
+                                                                         ofType:@"wav"]];
+    typeHint = audio || [scenario hasSuffix:@"Wav"] ? @"com.microsoft.waveform-audio"
+               : [scenario hasSuffix:@"Movie"]      ? @"public.mpeg-4"
+                                                    : @"public.png";
     if (!png.length) return 2;
     if ([mode isEqual:@"delegate"]) return DelegateProbe() ? 0 : 1;
     NSURLCache.sharedURLCache = [[NSURLCache alloc] initWithMemoryCapacity:0
                                                               diskCapacity:0
                                                                   diskPath:nil];
+    downloadReturned = dispatch_semaphore_create(0);
+    if ([scenario hasPrefix:@"deadline"]) ControlDeadline([mode isEqual:@"nse"]);
+    if ([mode isEqual:@"intent"]) return ExpireDuringIntent(url, other) ? 0 : 1;
     ObserveDownloads([mode isEqual:@"nse"]);
     ObserveFactories();
     BOOL ok;
@@ -340,12 +511,26 @@ int main(int argc, char **argv) {
               ? [NotifeeCoreUtil generateSenderIntentForCommunicationNotification:info]
               : [NotifeeCoreUtil
                     generateSenderIntentForCommunicationNotification:info
-                                                            deadline:dispatch_time(
-                                                                         DISPATCH_TIME_NOW,
-                                                                         20 * NSEC_PER_SEC)];
+                                                            deadline:cutoff
+                                                                         ?: dispatch_time(
+                                                                                DISPATCH_TIME_NOW,
+                                                                                20 * NSEC_PER_SEC)];
+      if (releaseWorker) {
+        if (dispatch_semaphore_wait(workerReady, DISPATCH_TIME_NOW)) return 1;
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSArray *files = [manager contentsOfDirectoryAtPath:cache error:NULL];
+        if (files.count != 1) return 1;
+        NSString *promoted = [cache stringByAppendingPathComponent:files.firstObject];
+        if (![[NSData dataWithContentsOfFile:promoted] isEqual:png]) return 1;
+        dispatch_semaphore_signal(releaseWorker);
+        for (int i = 0; i < 200 && [manager fileExistsAtPath:promoted]; ++i)
+          [NSThread sleepForTimeInterval:0.01];
+        printf("abandoned retained=%d\n", [manager fileExistsAtPath:promoted]);
+      }
       int slots = (intent.sender.image ? 1 : 0) +
                   ([intent imageForParameterNamed:@"speakableGroupName"] ? 2 : 0);
-      printf("slots=%d\n", slots);
+      printf("slots=%d clockReads=%d\n", slots, atomic_load(&clockReads));
+      if ([scenario hasPrefix:@"deadline"] && clockReads < 3) return 1;
       ok = slots == expected && [intent.sender.displayName isEqual:@"Sender"] &&
            [intent.content isEqual:@"Message"] &&
            [intent.conversationIdentifier isEqual:@"conversation"] &&
@@ -360,6 +545,7 @@ int main(int argc, char **argv) {
       printf("name=%s error=%s/%ld\n", name.UTF8String, error.domain.UTF8String, (long)error.code);
       ok = !name && error != nil;
       if ([scenario isEqual:@"cancel"]) ok &= error.code == NSURLErrorCancelled;
+      if ([scenario isEqual:@"midCancel"]) ok &= injected && error.code == NSURLErrorCancelled;
       if ([scenario isEqual:@"broken"])
         ok &= [error.domain isEqual:NSURLErrorDomain] &&
               error.code == NSURLErrorNetworkConnectionLost;
@@ -370,6 +556,11 @@ int main(int argc, char **argv) {
       if ([scenario isEqual:@"missing"]) ok &= error.code == NSURLErrorFileDoesNotExist;
     } else {
       ok = CheckContent(mode, url, other, expected);
+    }
+    if ([scenario isEqual:@"afterClose"]) {
+      ok &= !dispatch_semaphore_wait(downloadReturned,
+                                     dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) &&
+            injected;
     }
     if ([scenario hasPrefix:@"factory"] || [scenario hasPrefix:@"avatarNil"] ||
         [scenario isEqual:@"move"] || [scenario isEqual:@"missing"])

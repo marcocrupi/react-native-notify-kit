@@ -26,7 +26,7 @@ static NSString *const kHarnessOriginalTitle = @"Original title";
 static NSString *const kHarnessOriginalBody = @"Original body";
 static NSString *const kHarnessRequestIdentifier = @"harness-request-id";
 
-typedef void (^HarnessAttachmentCompletion)(UNNotificationAttachment *attachment);
+typedef BOOL (^HarnessAttachmentCompletion)(UNNotificationAttachment *attachment);
 typedef void (^HarnessFinalizer)(void);
 
 static NSInteger gFailures = 0;
@@ -63,13 +63,14 @@ static NSInteger gDonationCallCount = 0;
 - (void)scheduleOrchestrationFinalizerAtDeadline:(dispatch_time_t)deadline
                                            block:(dispatch_block_t)block;
 - (void)loadAttachment:(NSDictionary *)attachmentDict
-     completionHandler:(void (^)(UNNotificationAttachment *))completionHandler;
+     completionHandler:(BOOL (^)(UNNotificationAttachment *))completionHandler;
 @end
 
 @interface NotifeeCoreUtil (PayloadHarnessDeadline)
-+ (INSendMessageIntent *)generateSenderIntentForCommunicationNotification:
-                             (NSDictionary *)communicationInfo
-                                                                 deadline:(dispatch_time_t)deadline;
++ (INSendMessageIntent *)
+    generateSenderIntentForCommunicationNotification:(NSDictionary *)communicationInfo
+                                            deadline:(dispatch_time_t)deadline
+                                  pendingAvatarFiles:(NSMutableSet<NSURL *> *)pendingAvatarFiles;
 @end
 
 static void HarnessRecordOrchestrationEvent(NSString *event) {
@@ -102,12 +103,14 @@ static INSendMessageIntent *HarnessCommunicationIntent(void) {
 + (INSendMessageIntent *)generateSenderIntentForCommunicationNotification:
     (NSMutableDictionary *)options {
   return [self generateSenderIntentForCommunicationNotification:options
-                                                       deadline:DISPATCH_TIME_FOREVER];
+                                                       deadline:DISPATCH_TIME_FOREVER
+                                             pendingAvatarFiles:nil];
 }
 
 + (INSendMessageIntent *)
     generateSenderIntentForCommunicationNotification:(NSDictionary *)communicationInfo
-                                            deadline:(dispatch_time_t)deadline {
+                                            deadline:(dispatch_time_t)deadline
+                                  pendingAvatarFiles:(NSMutableSet<NSURL *> *)pendingAvatarFiles {
   (void)communicationInfo;
 
   dispatch_semaphore_t startedSemaphore = nil;
@@ -665,7 +668,7 @@ static void HarnessInstallAttachmentStub(void) {
 
     IMP stubImp = imp_implementationWithBlock(
         ^(NotifeeCoreExtensionHelper *helper, NSDictionary *attachmentDict,
-          void (^completionHandler)(UNNotificationAttachment *attachment)) {
+          BOOL (^completionHandler)(UNNotificationAttachment *attachment)) {
           (void)helper;
           (void)attachmentDict;
 

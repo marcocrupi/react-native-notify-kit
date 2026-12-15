@@ -19,5 +19,5 @@ for file in "$core"/*.m; do
 done
 xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" "$build/util.o" \
   ios/NotifeeCoreTests/NotifeeCoreHTTPMediaHarness.m -framework UIKit -framework CoreGraphics \
-  -framework Foundation -framework UserNotifications -framework Intents -o "$build/media"
+  -framework Foundation -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications -framework Intents -o "$build/media"
 python3 scripts/lib/ios-http-media.py "$build" "$@"

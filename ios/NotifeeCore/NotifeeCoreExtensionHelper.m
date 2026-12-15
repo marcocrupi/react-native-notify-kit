@@ -36,9 +36,10 @@ static BOOL IsFcmTransportKey(NSString *key) {
 }
 
 @interface NotifeeCoreUtil (NotifeeCoreExtensionHelper)
-+ (INSendMessageIntent *)generateSenderIntentForCommunicationNotification:
-                             (NSDictionary *)communicationInfo
-                                                                 deadline:(dispatch_time_t)deadline;
++ (INSendMessageIntent *)
+    generateSenderIntentForCommunicationNotification:(NSDictionary *)communicationInfo
+                                            deadline:(dispatch_time_t)deadline
+                                  pendingAvatarFiles:(NSMutableSet<NSURL *> *)pendingAvatarFiles;
 @end
 
 @interface NotifeeCoreExtensionHelper ()
@@ -49,7 +50,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
 - (void)scheduleOrchestrationFinalizerAtDeadline:(dispatch_time_t)deadline
                                            block:(dispatch_block_t)block;
 - (void)loadAttachment:(NSDictionary *)attachmentDict
-     completionHandler:(void (^)(UNNotificationAttachment *))completionHandler;
+     completionHandler:(BOOL (^)(UNNotificationAttachment *))completionHandler;
 @end
 
 @interface NotifeeCoreExtensionRequestContext : NSObject
@@ -71,7 +72,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
 - (NSDictionary *)attachmentDictionaryFromOptions:(NSMutableDictionary *)options;
 - (void)startOrchestrationWithOptions:(NSMutableDictionary *)options;
 - (void)processCommunicationData:(NSMutableDictionary *)options;
-- (void)completeAttachment:(UNNotificationAttachment *_Nullable)attachment;
+- (BOOL)completeAttachment:(UNNotificationAttachment *_Nullable)attachment;
 - (void)completeCommunicationWithContent:
     (UNMutableNotificationContent *_Nullable)communicationContent;
 - (BOOL)markExpiredIfDeadlineReachedLocked;
@@ -232,7 +233,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
   if (hasAttachment) {
     [self.helper loadAttachment:attachmentDict
               completionHandler:^(UNNotificationAttachment *attachment) {
-                [self completeAttachment:attachment];
+                return [self completeAttachment:attachment];
               }];
   }
 
@@ -266,9 +267,11 @@ static BOOL IsFcmTransportKey(NSString *key) {
       return;
     }
 
+    NSMutableSet<NSURL *> *pendingAvatarFiles = [NSMutableSet new];
     INSendMessageIntent *intent = [NotifeeCoreUtil
         generateSenderIntentForCommunicationNotification:options[@"ios"][@"communicationInfo"]
-                                                deadline:mediaCutoff];
+                                                deadline:mediaCutoff
+                                      pendingAvatarFiles:pendingAvatarFiles];
 
     BOOL providerMayStart = NO;
     shouldDeliverExpiredContent = NO;
@@ -280,6 +283,11 @@ static BOOL IsFcmTransportKey(NSString *key) {
     if (!providerMayStart) {
       if (shouldDeliverExpiredContent) {
         [self deliverNotification];
+      }
+      // Delivery must not wait on I/O. Only unsubmitted intent copies
+      // belong to this request. Once the provider starts, keep them alive.
+      for (NSURL *url in pendingAvatarFiles) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
       }
       return;
     }
@@ -315,10 +323,11 @@ static BOOL IsFcmTransportKey(NSString *key) {
   }
 }
 
-- (void)completeAttachment:(UNNotificationAttachment *_Nullable)attachment {
+- (BOOL)completeAttachment:(UNNotificationAttachment *_Nullable)attachment {
+  BOOL accepted = NO;
   @synchronized(self) {
     if (self.notificationDelivered) {
-      return;
+      return NO;
     }
 
     if ([self markExpiredIfDeadlineReachedLocked]) {
@@ -326,14 +335,16 @@ static BOOL IsFcmTransportKey(NSString *key) {
       // on the same request-local delivery path without publishing this late
       // result.
     } else if (self.attachmentCompleted) {
-      return;
+      return NO;
     } else {
       self.pendingAttachment = attachment;
+      accepted = YES;
       self.attachmentCompleted = YES;
     }
   }
 
   [self deliverNotificationIfReady];
+  return accepted;
 }
 
 - (void)completeCommunicationWithContent:
@@ -541,7 +552,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
 }
 
 - (void)loadAttachment:(NSDictionary *)attachmentDict
-     completionHandler:(void (^)(UNNotificationAttachment *))completionHandler {
+     completionHandler:(BOOL (^)(UNNotificationAttachment *))completionHandler {
   @try {
     NSString *attachmentIdentifier = attachmentDict[@"id"];
     NSURL *attachmentURL = [NSURL URLWithString:attachmentDict[@"url"]];
@@ -559,7 +570,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
           completionHandler:^(NSURL *temporaryFileLocation, NSURLResponse *response,
                               NSError *error) {
             error = error ?: NotifeeCoreHTTPError(response)
-                                ?: NotifeeCoreDownloadedFileError(temporaryFileLocation.path);
+                                ?: NotifeeCoreDownloadedFileError(temporaryFileLocation.path, response);
             if (error) {
               // Foundation owns the temporary file until a successful move.
               NSLog(@"NotifeeCoreExtensionHelper: Media download failed: %@", error);
@@ -583,14 +594,21 @@ static BOOL IsFcmTransportKey(NSString *key) {
                                  options:[NotifeeCoreUtil
                                              attachmentOptionsFromDictionary:attachmentDict]
                                    error:&error];
-            if (!attachment || error) {
+            if (!attachment || error ||
+                ([response isKindOfClass:NSHTTPURLResponse.class] &&
+                 !NotifeeCoreReadableAttachment(localURL, attachment.type))) {
               [fileManager removeItemAtURL:localURL error:NULL];
               NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@", error);
               completionHandler(nil);
               return;
             }
-            completionHandler(attachment);
+            // The context takes ownership only when it accepts this result.
+            // A finalizer can win even between promotion and publication.
+            if (!completionHandler(attachment)) {
+              [fileManager removeItemAtURL:localURL error:NULL];
+            }
           }] resume];
+    [session finishTasksAndInvalidate];
   } @catch (NSException *exception) {
     NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@, error "
           @"%@",

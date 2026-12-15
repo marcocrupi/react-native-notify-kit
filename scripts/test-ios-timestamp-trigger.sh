@@ -32,7 +32,7 @@ xcrun --sdk "$SDK" clang -fobjc-arc -Wall -Wextra -Werror \
   -target "$TARGET" -isysroot "$SDK_PATH" ${FRAMEWORK_PATHS[@]+"${FRAMEWORK_PATHS[@]}"} \
   -I "$CORE" "$CORE"/*.m "$HARNESS" \
   -framework CoreGraphics -framework Foundation -framework Intents \
-  -framework UIKit -framework UserNotifications -o "$BINARY"
+  -framework UIKit -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications -o "$BINARY"
 
 failed=0
 run_case() {

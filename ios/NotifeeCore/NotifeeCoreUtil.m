@@ -23,6 +23,7 @@
 #include <limits.h>
 #include <math.h>
 #import "NotifeeCore+NSURLSession.h"
+#import "NotifeeCoreMediaValidation.h"
 
 @interface NotifeeCoreNSURLSession (NotifeeCoreUtil)
 
@@ -66,9 +67,7 @@ static NSInteger const kNotifeeRollingTargetPerTrigger = 32;
 @interface NotifeeCoreCommunicationAvatarDownloadResult : NSObject
 
 @property(nonatomic, strong, nullable) NSURL *URL;
-@property(nonatomic, assign) dispatch_time_t completionTime;
-@property(nonatomic, assign, getter=isCompleted) BOOL completed;
-@property(nonatomic, assign, getter=isUsable) BOOL usable;
+@property(nonatomic, assign) BOOL abandoned;
 
 @end
 
@@ -220,7 +219,9 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
                              URL:url
                          options:[self attachmentOptionsFromDictionary:attachmentDict]
                            error:&error];
-    if (!attachment || error) {
+    if (!attachment || error ||
+        (NotifeeCoreIsRemoteURLString(urlString) &&
+         !NotifeeCoreReadableAttachment(url, attachment.type))) {
       if (NotifeeCoreIsRemoteURLString(urlString)) {
         [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
       }
@@ -1291,9 +1292,29 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
   return dispatch_time(DISPATCH_TIME_NOW, 0);
 }
 
+// Keep validation inside the remote worker's cutoff. Both roles can share
+// one validated download. Caller-owned files stay on the original path.
++ (NSURL *)communicationAvatarURL:(NSString *)value {
+  NSURL *url = [self getURLFromString:value];
+  if (url && NotifeeCoreIsRemoteURLString(value) && !NotifeeCoreReadableImage(url)) {
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    return nil;
+  }
+  return url;
+}
+
 + (INSendMessageIntent *)
     generateSenderIntentForCommunicationNotification:(NSDictionary *)communicationInfo
                                             deadline:(dispatch_time_t)deadline {
+  return [self generateSenderIntentForCommunicationNotification:communicationInfo
+                                                       deadline:deadline
+                                             pendingAvatarFiles:nil];
+}
+
++ (INSendMessageIntent *)
+    generateSenderIntentForCommunicationNotification:(NSDictionary *)communicationInfo
+                                            deadline:(dispatch_time_t)deadline
+                                  pendingAvatarFiles:(NSMutableSet<NSURL *> *)pendingAvatarFiles {
   if (@available(iOS 15.0, *)) {
     NSDictionary *sender = communicationInfo[@"sender"];
     INPersonHandle *senderPersonHandle =
@@ -1314,14 +1335,14 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
 
       if (!sharesAvatar && NotifeeCoreIsRemoteURLString(groupAvatarValue)) {
         groupAvatarDownload = dispatch_group_create();
-        dispatch_group_async(groupAvatarDownload, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
-                             ^{
-                               downloadedGroupAvatarURL = [self getURLFromString:groupAvatarValue];
-                             });
+        dispatch_group_async(
+            groupAvatarDownload, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+              downloadedGroupAvatarURL = [self communicationAvatarURL:groupAvatarValue];
+            });
       }
 
       if (senderAvatarValue != nil) {
-        senderAvatarURL = [self getURLFromString:senderAvatarValue];
+        senderAvatarURL = [self communicationAvatarURL:senderAvatarValue];
       }
 
       if (sharesAvatar) {
@@ -1331,7 +1352,7 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
           groupAvatarURL = downloadedGroupAvatarURL;
         }
       } else if (groupAvatarValue != nil) {
-        groupAvatarURL = [self getURLFromString:groupAvatarValue];
+        groupAvatarURL = [self communicationAvatarURL:groupAvatarValue];
       }
     } else {
       BOOL senderAvatarIsRemote = NotifeeCoreIsRemoteURLString(senderAvatarValue);
@@ -1349,23 +1370,18 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
             dispatch_group_t download = dispatch_group_create();
             dispatch_group_async(download, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
               dispatch_time_t downloadStartTime = [self communicationAvatarCurrentTime];
-              if (downloadStartTime >= deadline) {
-                @synchronized(result) {
-                  result.completionTime = downloadStartTime;
-                  result.completed = YES;
-                  result.usable = NO;
-                }
-                return;
-              }
-
-              NSURL *downloadedURL = [self getURLFromString:avatarValue];
+              if (downloadStartTime >= deadline) return;
+              NSURL *downloadedURL = [self communicationAvatarURL:avatarValue];
               dispatch_time_t completionTime = [self communicationAvatarCurrentTime];
               @synchronized(result) {
-                result.URL = downloadedURL;
-                result.completionTime = completionTime;
-                result.completed = YES;
-                result.usable = completionTime < deadline;
+                if (!result.abandoned && completionTime < deadline) {
+                  result.URL = downloadedURL;
+                  return;
+                }
               }
+              // Only this worker owns an unclaimed, successfully promoted file.
+              if (downloadedURL)
+                [NSFileManager.defaultManager removeItemAtURL:downloadedURL error:NULL];
             });
             return download;
           };
@@ -1376,10 +1392,9 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
                    NotifeeCoreCommunicationAvatarDownloadResult *result) {
         dispatch_group_wait(download, deadline);
         @synchronized(result) {
-          if (result.isCompleted && result.isUsable) {
-            return result.URL;
-          }
-          return nil;
+          // A timeout can race the worker even after it sampled its clock.
+          if (!result.URL) result.abandoned = YES;
+          return result.URL;
         }
       };
 
@@ -1396,7 +1411,7 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       if (senderAvatarDownload != nil) {
         senderAvatarURL = waitForRemoteDownload(senderAvatarDownload, senderAvatarResult);
       } else if (!senderAvatarIsRemote && senderAvatarValue != nil) {
-        senderAvatarURL = [self getURLFromString:senderAvatarValue];
+        senderAvatarURL = [self communicationAvatarURL:senderAvatarValue];
       }
 
       if (sharesAvatar) {
@@ -1404,7 +1419,7 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       } else if (groupAvatarDownload != nil) {
         groupAvatarURL = waitForRemoteDownload(groupAvatarDownload, groupAvatarResult);
       } else if (!groupAvatarIsRemote && groupAvatarValue != nil) {
-        groupAvatarURL = [self getURLFromString:groupAvatarValue];
+        groupAvatarURL = [self communicationAvatarURL:groupAvatarValue];
       }
     }
 
@@ -1462,6 +1477,13 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       if (groupAvatarImage)
         [intent setImage:groupAvatarImage forParameterNamed:@"speakableGroupName"];
     }
+
+    // The NSE may expire between INImage creation and provider handoff.
+    // Record only downloads used by this intent, never caller-owned URLs.
+    if (avatar && NotifeeCoreIsRemoteURLString(senderAvatarValue))
+      [pendingAvatarFiles addObject:senderAvatarURL];
+    if (groupAvatarImage && NotifeeCoreIsRemoteURLString(groupAvatarValue))
+      [pendingAvatarFiles addObject:groupAvatarURL];
 
     // A shared download remains in use if either image factory succeeded.
     if (senderAvatarURL && !avatar && NotifeeCoreIsRemoteURLString(senderAvatarValue) &&

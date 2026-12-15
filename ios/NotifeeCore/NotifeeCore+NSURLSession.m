@@ -70,7 +70,7 @@ static NSTimeInterval const kNotifeeAttachmentDownloadTimeoutInterval = 25.0;
   }
 
   NSError *failure = delegate.error ?: NotifeeCoreHTTPError(delegate.response)
-                                   ?: NotifeeCoreDownloadedFileError(localPath);
+                                   ?: NotifeeCoreDownloadedFileError(localPath, delegate.response);
   if (failure) {
     [NSFileManager.defaultManager removeItemAtPath:localPath error:NULL];
     if (error) *error = failure;

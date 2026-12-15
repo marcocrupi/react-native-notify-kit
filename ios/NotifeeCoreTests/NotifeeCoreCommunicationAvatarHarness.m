@@ -50,6 +50,7 @@ static dispatch_time_t gControlledInitialNow = 0;
 static dispatch_time_t gControlledWorkerStartNow = 0;
 static dispatch_time_t gControlledCompletionNow = 0;
 static NSUInteger gControlledClockReads = 0;
+static BOOL gMaterializedBeforePublication;
 
 static void HarnessFail(NSString *testName, NSString *message) {
   gFailures += 1;
@@ -151,6 +152,7 @@ static void HarnessResetState(void) {
     gControlledWorkerStartNow = 0;
     gControlledCompletionNow = 0;
     gControlledClockReads = 0;
+    gMaterializedBeforePublication = NO;
   }
 }
 
@@ -161,6 +163,7 @@ static void HarnessUseControlledClock(dispatch_time_t initialNow, dispatch_time_
     gControlledWorkerStartNow = workerStartNow;
     gControlledCompletionNow = completionNow;
     gControlledClockReads = 0;
+    gMaterializedBeforePublication = NO;
     gUseControlledClock = YES;
   }
 }
@@ -270,6 +273,10 @@ static void HarnessInstallCommunicationAvatarClockStub(void) {
           now = gControlledInitialNow;
         } else if (gControlledClockReads == 1) {
           now = gControlledWorkerStartNow;
+        }
+        if (gControlledClockReads == 2 && gDownloadPaths.count == 1) {
+          NSString *path = [gDownloadPaths.firstObject stringByAppendingString:@".png"];
+          gMaterializedBeforePublication = [[NSData dataWithContentsOfFile:path] isEqual:gPNGData];
         }
         gControlledClockReads += 1;
         return now;
@@ -664,10 +671,13 @@ static void TestFiniteRemoteAvatarCompletionCutoff(BOOL senderAvatar, NSInteger 
   HarnessAssert([HarnessDownloadMainThreadFlags() count] == 1 &&
                     ![HarnessDownloadMainThreadFlags()[0] boolValue],
                 testName, @"bounded remote avatar did not use its deadline worker");
-  HarnessAssert([downloadPaths count] == 1 &&
-                    [[NSFileManager defaultManager]
-                        fileExistsAtPath:[downloadPaths[0] stringByAppendingString:@".png"]],
-                testName, @"bounded remote download did not materialize its fixture");
+  HarnessAssert([downloadPaths count] == 1 && gMaterializedBeforePublication, testName,
+                @"bounded remote download did not materialize its fixture");
+  if (downloadPaths.count == 1) {
+    NSString *path = [downloadPaths.firstObject stringByAppendingString:@".png"];
+    HarnessAssert([NSFileManager.defaultManager fileExistsAtPath:path] == expectedAccepted,
+                  testName, @"only accepted avatars should retain their file");
+  }
   HarnessAssert(imageAccepted == expectedAccepted, testName,
                 expectedAccepted ? @"pre-cutoff remote completion was rejected"
                                  : @"at/post-cutoff remote completion was accepted");
