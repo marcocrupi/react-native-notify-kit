@@ -19,7 +19,6 @@ function fixture(scripts) {
     private: true,
     packageManager: 'yarn@4.6.0',
     workspaces: ['packages/*'],
-    dependencies: { rimraf: 'file:tools/rimraf' },
     scripts: {
       'verify:prepare': scripts.prepare,
       'verify:clean': scripts['build:all:clean'],
@@ -29,15 +28,6 @@ function fixture(scripts) {
     },
   });
   write('.yarnrc.yml', 'nodeLinker: node-modules\nenableGlobalCache: false\n');
-  json('tools/rimraf/package.json', {
-    name: 'rimraf',
-    version: '0.0.0',
-    bin: { rimraf: 'cli.cjs' },
-  });
-  write(
-    'tools/rimraf/cli.cjs',
-    '#!/usr/bin/env node\nrequire("node:fs").rmSync(process.argv[2], { recursive: true, force: true });\n',
-  );
   const specs = [
     ['a-app', { devDependencies: { 'z-core': 'workspace:*' } }],
     ['b-consumer', { dependencies: { 'a-app': 'workspace:*' } }],
