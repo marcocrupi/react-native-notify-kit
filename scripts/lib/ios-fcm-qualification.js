@@ -392,18 +392,26 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
     !['default', 'signed-entitlement'].includes(mode)
   )
     fail('QUALIFICATION_CONFIGURATION', 'Invalid generated association configuration.');
-  if (
-    (source.match(/FirebaseApp\.configure\(\)/g) ?? []).length !== 1 ||
-    !source.includes('class AppDelegate: UIResponder, UIApplicationDelegate {')
-  )
-    fail(
-      'QUALIFICATION_CONFIGURATION',
-      'Smoke AppDelegate shape changed; refuse ambiguous driver generation.',
-    );
+  const firebase = 'import FirebaseCore';
+  const delegate = 'class AppDelegate: UIResponder, UIApplicationDelegate {';
+  const configure = 'FirebaseApp.configure()';
+  const debugBundle =
+    /^#if DEBUG\s*RCTBundleURLProvider[^\n]*\s*#else\s*Bundle\.main\.url\([^\n]*\s*#endif$/m;
+  for (const anchor of [firebase, delegate, configure, '#if DEBUG']) {
+    if (
+      source.split(anchor).length !== 2 ||
+      !source.split('\n').some(line => line.trim() === anchor)
+    )
+      fail('QUALIFICATION_CONFIGURATION', 'Missing or ambiguous driver anchor: ' + anchor);
+  }
+  if (!debugBundle.test(source))
+    fail('QUALIFICATION_CONFIGURATION', 'Smoke debug bundle selection changed.');
   const manual = mode === 'signed-entitlement';
   const type = expected === 'sandbox' ? 'sandbox' : 'prod';
   const callback = `
   private var qualificationDeliveryTimer: Timer?
+  private var qualificationDeliveryTask: URLSessionDataTask?
+  private var qualificationActivation: UUID?
   private func qualificationPost(_ value: [String: Any], route: String = "/native") {
     guard let url = URL(string: ${swiftString(callbackURL)} + route) else { return }
     var request = URLRequest(url: url)
@@ -411,25 +419,45 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue(${swiftString('Bearer ' + callbackSecret)}, forHTTPHeaderField: "Authorization")
     request.httpBody = try? JSONSerialization.data(withJSONObject: value)
-    URLSession.shared.dataTask(with: request).resume()
+    if route == "/delivery", qualificationDeliveryTask?.state == .running { return }
+    let task = URLSession.shared.dataTask(with: request)
+    if route == "/delivery" { qualificationDeliveryTask = task }
+    task.resume()
   }
 
-  func applicationDidBecomeActive(_ application: UIApplication) {
-    qualificationDeliveryTimer?.invalidate()
+  private func qualificationObserveActivity() {
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(qualificationStart(_:)),
+                       name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(qualificationStop(_:)),
+                       name: UIApplication.willResignActiveNotification, object: nil)
+  }
+
+  @objc private func qualificationStart(_ notification: Notification) {
+    qualificationStop(notification)
+    let activation = UUID()
+    qualificationActivation = activation
     qualificationDeliveryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-      UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+      UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] notifications in
         let receipts: [[String: Any]] = notifications.compactMap { notification in
           guard let messageId = notification.request.content.userInfo["gcm.message_id"] as? String else { return nil }
           return ["messageId": messageId, "requestId": notification.request.identifier, "title": notification.request.content.title]
         }
-        self?.qualificationPost(["runId": ${swiftString(runId)}, "timestamp": ISO8601DateFormatter().string(from: Date()), "notifications": receipts], route: "/delivery")
+        DispatchQueue.main.async { [weak self] in
+          // A read started before resignation may finish after the next activation.
+          guard let self, self.qualificationActivation == activation else { return }
+          self.qualificationPost(["runId": ${swiftString(runId)}, "timestamp": ISO8601DateFormatter().string(from: Date()), "notifications": receipts], route: "/delivery")
+        }
       }
     }
   }
 
-  func applicationWillResignActive(_ application: UIApplication) {
+  @objc private func qualificationStop(_ notification: Notification) {
+    qualificationActivation = nil
     qualificationDeliveryTimer?.invalidate()
     qualificationDeliveryTimer = nil
+    qualificationDeliveryTask?.cancel()
+    qualificationDeliveryTask = nil
   }
 
   func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -467,24 +495,17 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
     qualificationPost(["runId": ${swiftString(runId)}, "errorCode": "APNS_TOKEN_UNAVAILABLE"])
   }
 `;
-  const patched = source
+  return source
+    .replace(firebase, 'import FirebaseCore\nimport FirebaseMessaging\nimport CryptoKit')
     .replace(
-      'import FirebaseCore',
-      'import FirebaseCore\nimport FirebaseMessaging\nimport CryptoKit',
+      configure,
+      `${configure}\n    qualificationObserveActivity()\n    Messaging.messaging().isAutoInitEnabled = false${manual ? '\n    application.registerForRemoteNotifications()' : ''}`,
     )
+    .replace(debugBundle, '    Bundle.main.url(forResource: "main", withExtension: "jsbundle")')
     .replace(
-      'class AppDelegate: UIResponder, UIApplicationDelegate {',
-      `class AppDelegate: UIResponder, UIApplicationDelegate {\n  private var qualificationAssociated = false\n${callback}`,
-    )
-    .replace(
-      'FirebaseApp.configure()',
-      `FirebaseApp.configure()\n    Messaging.messaging().isAutoInitEnabled = false${manual ? '\n    application.registerForRemoteNotifications()' : ''}`,
-    )
-    .replace(
-      /#if DEBUG\s*RCTBundleURLProvider[\s\S]*?#endif/,
-      '    Bundle.main.url(forResource: "main", withExtension: "jsbundle")',
+      delegate,
+      () => `${delegate}\n  private var qualificationAssociated = false\n${callback}`,
     );
-  return patched;
 }
 
 module.exports = {

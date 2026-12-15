@@ -15,7 +15,8 @@ async function lifecycle(options = {}) {
   const root = fs.mkdtempSync('/tmp/ios-fcm-lifecycle-');
   if (options.supervisorRoot)
     fs.writeFileSync(path.join(options.supervisorRoot, 'workspace-root'), root);
-  const identity = real.inventory();
+  const b03Fingerprint = process.env.IOS_FCM_TEST_B03_SHA256;
+  const identity = real.inventory(undefined, b03Fingerprint);
   const state = {
     installed: 'NONE',
     running: false,
@@ -572,6 +573,7 @@ async function lifecycle(options = {}) {
   let rejected;
   try {
     await context.witnessRun({
+      b03Fingerprint,
       configuration: 'Debug',
       mode: 'default',
       device: 'host',
@@ -686,10 +688,8 @@ resolveRequest:(context,name,platform)=> ['react','react-native','react-native-n
   );
   fs.mkdirSync(path.join(workspace, 'packages/cli'), { recursive: true });
   fs.writeFileSync(path.join(workspace, 'packages/cli/package.json'), '{}');
-  fs.symlinkSync(
-    path.join(repo, 'packages/cli/node_modules'),
-    path.join(workspace, 'packages/cli/node_modules'),
-  );
+  for (const dir of ['node_modules', 'vendor'])
+    fs.symlinkSync(path.join(repo, 'packages/cli', dir), path.join(workspace, 'packages/cli', dir));
   fs.mkdirSync(path.join(app, 'ios/NotifeeExample.xcodeproj'), { recursive: true });
   fs.copyFileSync(
     path.join(repo, 'apps/smoke/ios/NotifeeExample.xcodeproj/project.pbxproj'),

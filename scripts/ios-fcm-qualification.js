@@ -118,6 +118,8 @@ async function artifactExecutor(command, args, options = {}) {
 }
 
 function parseArgs(argv, env = process.env) {
+  if (argv.length === 1 && argv[0] === '--print-b03-fingerprint')
+    return { printB03Fingerprint: true };
   const options = {
     configuration: env.IOS_FCM_CONFIGURATION || 'Release',
     mode: env.IOS_FCM_APNS_ASSOCIATION || 'default',
@@ -135,6 +137,7 @@ function parseArgs(argv, env = process.env) {
     '--output': 'output',
     '--scenario': 'scenario',
     '--correlation-id': 'correlationId',
+    '--b03-fingerprint': 'b03Fingerprint',
   };
   for (let index = 0; index < argv.length; index++) {
     if (['--help', '-h'].includes(argv[index])) return { help: true };
@@ -142,6 +145,8 @@ function parseArgs(argv, env = process.env) {
     if (!key || !argv[index + 1] || argv[index + 1].startsWith('--'))
       fail('QUALIFICATION_CONFIGURATION', 'Unsupported or incomplete qualification option.');
     const value = argv[++index];
+    if (key === 'b03Fingerprint' && (options.b03Fingerprint || !/^[a-f0-9]{64}$/.test(value)))
+      fail('QUALIFICATION_CONFIGURATION', 'Provide exactly one reviewed B03 SHA-256 digest.');
     if (key === 'scenario') options.scenarios.push(value);
     else options[key] = value;
   }
@@ -167,17 +172,35 @@ function parseArgs(argv, env = process.env) {
   return options;
 }
 
-function inventory(root = REPO) {
+const B03_EDITS = [
+  'CHANGELOG.md',
+  'apps/smoke/README.md',
+  'apps/smoke/ios/NotifeeExample/AppDelegate.swift',
+  'apps/smoke/ios/NotifeeExample/Info.plist',
+  'scripts/__tests__/helpers/ios-fcm-lifecycle.js',
+  'scripts/__tests__/ios-fcm-controller.test.js',
+  'scripts/__tests__/ios-fcm-qualification.test.js',
+  'scripts/ios-fcm-qualification.js',
+  'scripts/lib/ios-fcm-qualification.js',
+];
+// Only the read-only CLI preview can compute a new digest. Runs always pin an external value.
+const PRINT_B03 = Symbol('print-b03-fingerprint');
+
+function inventory(root = REPO, b03Fingerprint) {
   assertWorking();
   const data = Object.fromEntries(
-    identityCommands().map(([name, args]) => [name, exec('git', args, { cwd: root })]),
+    identityCommands(b03Fingerprint).map(([name, args]) => [
+      name,
+      exec('git', args, { cwd: root }),
+    ]),
   );
-  return identityManifest(root, data);
+  return identityManifest(root, data, b03Fingerprint);
 }
 
-function identityCommands() {
+function identityCommands(b03Fingerprint) {
   return [
     ['tracked', ['ls-files', '-z']],
+    ...(b03Fingerprint === undefined ? [] : [['flags', ['ls-files', '-v', '-z']]]),
     ['untracked', ['ls-files', '--others', '--exclude-standard', '-z']],
     ['status', ['status', '--porcelain=v1', '-uall']],
     ['staging', ['diff', '--cached', '--name-only']],
@@ -186,9 +209,9 @@ function identityCommands() {
   ];
 }
 
-async function inventoryAsync(root = REPO) {
+async function inventoryAsync(root = REPO, b03Fingerprint) {
   const data = {};
-  for (const [name, args] of identityCommands())
+  for (const [name, args] of identityCommands(b03Fingerprint))
     data[name] = (
       await executeOwned(
         'git',
@@ -201,28 +224,46 @@ async function inventoryAsync(root = REPO) {
         activeRun?.closing ? 'cleanup' : 'work',
       )
     ).stdout;
-  return identityManifest(root, data);
+  return identityManifest(root, data, b03Fingerprint);
 }
 
-function identityManifest(root, data) {
+function identityManifest(root, data, b03Fingerprint) {
   const tracked = data.tracked.split('\0').filter(Boolean);
   const untracked = data.untracked.split('\0').filter(Boolean);
   const status = data.status;
   if (data.staging.trim())
     fail('CANDIDATE_IDENTITY_MISMATCH', 'Qualification requires empty staging.');
-  for (const line of status.split('\n').filter(Boolean)) {
-    const filename = line.slice(3);
-    if (!(filename.startsWith('scripts/') || filename === 'apps/smoke/README.md'))
+  const b03 = b03Fingerprint !== undefined;
+  const changes = status.split('\n').filter(Boolean);
+  if (b03) {
+    if (
+      untracked.length ||
+      changes.length !== B03_EDITS.length ||
+      B03_EDITS.some(file => !tracked.includes(file) || !changes.includes(' M ' + file)) ||
+      // Do not admit files hidden from status by skip-worktree or assume-unchanged.
+      data.flags !== tracked.map(file => 'H ' + file + '\0').join('')
+    )
       fail(
         'CANDIDATE_IDENTITY_MISMATCH',
-        'Unexpected workspace drift outside this tooling candidate.',
+        'B03 requires exactly the reviewed unstaged tracked modifications.',
       );
+  } else {
+    for (const line of changes) {
+      const filename = line.slice(3);
+      if (!(filename.startsWith('scripts/') || filename === 'apps/smoke/README.md'))
+        fail(
+          'CANDIDATE_IDENTITY_MISMATCH',
+          'Unexpected workspace drift outside this tooling candidate.',
+        );
+    }
   }
   const files = [...new Set([...tracked, ...untracked])].sort().map(filename => {
     const full = path.join(root, filename);
     if (!fs.existsSync(full))
       fail('CANDIDATE_IDENTITY_MISMATCH', 'Candidate contains a removed file.');
     const stat = fs.lstatSync(full);
+    if (b03 && B03_EDITS.includes(filename) && (!stat.isFile() || stat.mode & 0o111))
+      fail('CANDIDATE_IDENTITY_MISMATCH', 'B03 requires regular non-executable files.');
     return {
       path: filename,
       mode: stat.mode % 0o1000,
@@ -239,24 +280,29 @@ function identityManifest(root, data) {
     path: filename,
     sha256: digest(fs.readFileSync(path.join(root, filename))),
   }));
-  return {
+  const identity = {
     head: data.head.trim(),
     branch: data.branch.trim(),
     status,
     files,
     installedSources,
-    fingerprint: digest(JSON.stringify({ files, installedSources })),
   };
+  if (!b03)
+    return { ...identity, fingerprint: digest(JSON.stringify({ files, installedSources })) };
+  const fingerprint = digest(JSON.stringify(identity));
+  if (b03Fingerprint !== PRINT_B03 && fingerprint !== b03Fingerprint)
+    fail('CANDIDATE_IDENTITY_MISMATCH', 'B03 differs from the reviewed fingerprint.');
+  return { ...identity, fingerprint, b03FingerprintSHA256: fingerprint };
 }
 
 function assertIdentity(initial) {
   assertWorking();
-  const current = inventory();
+  const current = inventory(REPO, initial.b03FingerprintSHA256);
   compareIdentity(initial, current);
 }
 
 async function assertCleanupIdentity(initial) {
-  const current = await inventoryAsync();
+  const current = await inventoryAsync(REPO, initial.b03FingerprintSHA256);
   compareIdentity(initial, current);
 }
 
@@ -685,7 +731,7 @@ async function bundleDriver(workspace, configuration, reportDir, phase) {
   copyOwnedFile(activeRun.runtime.owner, stagedBundle, bundle);
   copyOwnedTree(activeRun.runtime.owner, assets, native);
   const requireWorkspace = createRequire(path.join(workspace, 'packages/cli/package.json'));
-  const xcode = requireWorkspace('xcode');
+  const xcode = requireWorkspace('./vendor/xcode');
   assertOwnedPath(activeRun.runtime.owner, projectFile);
   const project = xcode.project(projectFile);
   project.parseSync();
@@ -754,7 +800,7 @@ async function writeNativeDriver(workspace, config) {
 async function build(workspace, output, device, configuration, phase) {
   const filename = path.join(output, `${phase}-xcodebuild.log`);
   const requireWorkspace = createRequire(path.join(workspace, 'packages/cli/package.json'));
-  const project = requireWorkspace('xcode').project(
+  const project = requireWorkspace('./vendor/xcode').project(
     path.join(workspace, 'apps/smoke/ios/NotifeeExample.xcodeproj/project.pbxproj'),
   );
   project.parseSync();
@@ -1088,7 +1134,7 @@ function registerDeviceCleanup(resources, summary, callback, initial) {
 
 async function run(options) {
   if (activeRun) fail('QUALIFICATION_TOOLING_FAILURE', 'Only one qualification run may be active.');
-  const initial = inventory();
+  const initial = inventory(REPO, options.b03Fingerprint);
   const runId = crypto.randomUUID();
   const root = options.output
     ? path.resolve(options.output)
@@ -1741,27 +1787,31 @@ async function finishCleanup(actions) {
 }
 
 if (require.main === module) {
-  let options;
   try {
-    options = parseArgs(process.argv.slice(2));
+    const options = parseArgs(process.argv.slice(2));
+    if (options.printB03Fingerprint) {
+      console.log(inventory(REPO, PRINT_B03).fingerprint);
+    } else if (options.help) {
+      console.log(
+        'Usage: node scripts/ios-fcm-qualification.js [--configuration Debug|Release] [--apns-association default|signed-entitlement] [--device UDID] [--scenario minimal|ios-attachment|kitchen-sink|emoji|marketing] [--callback-host IPv4] [--output /tmp/empty-directory] [--b03-fingerprint SHA256]\nUse --print-b03-fingerprint alone for a read-only B03 review digest.\nDefault: Release, standard RNFirebase association; one mandatory real T0 before requested scenarios. The ordinary fcm-token fixture is unchanged.',
+      );
+    } else {
+      run(options).catch(error => {
+        if (error.code === 'CANDIDATE_IDENTITY_MISMATCH')
+          note({ status: 'BLOCKED', blocker: classify(error) });
+        process.exitCode = 4;
+      });
+    }
   } catch (error) {
     note({ status: 'BLOCKED', blocker: classify(error) });
-    process.exit(4);
-  }
-  if (options.help) {
-    console.log(
-      'Usage: node scripts/ios-fcm-qualification.js [--configuration Debug|Release] [--apns-association default|signed-entitlement] [--device UDID] [--scenario minimal|ios-attachment|kitchen-sink|emoji|marketing] [--callback-host IPv4] [--output /tmp/empty-directory]\nDefault: Release, standard RNFirebase association; one mandatory real T0 before requested scenarios. The ordinary fcm-token fixture is unchanged.',
-    );
-  } else {
-    run(options).catch(() => {
-      process.exitCode = 4;
-    });
+    process.exitCode = 4;
   }
 }
 
 module.exports = {
   parseArgs,
   inventory,
+  identityManifest,
   assertIdentity,
   deviceId,
   callbackHost,

@@ -32,6 +32,21 @@ yarn ios
 
 This README documents the fixture only. It is not a consumer installation guide and does not set universal Android SDK or Gradle requirements for apps installing the package.
 
+## iOS startup and deep links
+
+The iOS 15.1+ host uses one UIKit scene, including when built with the iOS 27 SDK.
+The app delegate configures Firebase and the React Native factory once. The scene
+owns the window. Debug loads `index` from Metro and Release loads `main.jsbundle`.
+
+To check native routing, launch the stopped app with
+`notifykit://smoke/run/local-display?id=<unique-id>&callback=<encoded-url>`.
+The first connection passes one URL to React Native as the initial URL. Background
+the app, then open `notifykit://smoke/verify/displayed?id=<same-id>&callback=<encoded-url>`
+in the existing process. Connected scenes forward URLs to the Linking listener.
+Use direct device launches with `--payload-url` and check for one result per launch,
+the displayed ID and an unchanged PID on warm delivery. A Metro fallback or retry
+cannot establish that UIKit delivered the original URL.
+
 ## Physical iOS FCM qualification
 
 The ordinary app and `scripts/smoke-ios-device-e2e.sh fcm-token` retain standard
@@ -52,6 +67,29 @@ node scripts/ios-fcm-qualification.js --configuration Debug --scenario minimal
 
 node --test scripts/__tests__/*.test.js
 ```
+
+Only the driver polls delivered notifications while the app is active. It stops
+on resignation and discards results from previous activations.
+
+### Checking the uncommitted B03 candidate
+
+The normal controller requires an empty index and limits local edits to
+`scripts/` and this README. For B03, use the direct controller from the repository
+root with installed dependencies and Pods. Keep exactly the tracked, unstaged
+changes listed in the controller's B03 allowlist. Record the fingerprint before
+review and use the independently approved value for the run.
+
+```sh
+node scripts/ios-fcm-qualification.js --print-b03-fingerprint
+IOS_FCM_TEST_B03_SHA256=<approved-sha256> node --test scripts/__tests__/ios-fcm-*.test.js
+node scripts/ios-fcm-qualification.js --b03-fingerprint <approved-sha256> \
+  --configuration Release --apns-association signed-entitlement --scenario ios-attachment
+```
+
+The test variable applies only to the test harness. If the fingerprint changes,
+inspect the difference and repeat review before running on a device.
+
+### Delivery evidence and cleanup
 
 `aps-environment` extracted from the **signed app** determines sandbox/production.
 The qualifier also inspects the actual compiled RNFirebase callback. Missing or

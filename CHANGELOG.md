@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **iOS smoke app**: The app now starts with a single UIKit scene on iOS 27 and handles cold and warm deep links. The FCM qualification driver resumes delivery checks when the app becomes active.
 - **iOS**: Bare `init-nse` now generates a separate CocoaPods target so static-library builds link `NotifeeExtensionHelper`. It preserves global linkage and mirrors supported local framework modes. Existing nested extensions need a [manual Podfile migration](docs/fcm-mode.mdx#migrate-an-existing-bare-cocoapods-extension). `--force` refuses these targets before overwriting files.
 - **iOS**: Notifications now omit attachments and communication avatars when the final HTTP response is outside 200–299, the downloaded file is missing or empty, or the media cannot be attached. Other valid media and notification text are preserved.
 

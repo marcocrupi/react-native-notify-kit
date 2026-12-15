@@ -78,7 +78,7 @@ test('cleanup still removes its workspace when another owned resource fails to s
 });
 
 test('bare fixture diagnostic resource enters the application resource phase', () => {
-  const xcode = require('../../packages/cli/node_modules/xcode');
+  const xcode = require('../../packages/cli/vendor/xcode');
   const project = xcode.project(
     path.join(__dirname, '../../apps/smoke/ios/NotifeeExample.xcodeproj/project.pbxproj'),
   );
@@ -281,3 +281,111 @@ for (const [script, argv, expectedScenarios] of [
     }
   });
 }
+
+test('B03 admission needs a single explicit reviewed digest, preview never starts a run', () => {
+  const sha = 'a'.repeat(64);
+  const flag = '--b03-fingerprint';
+  const preview = '--print-b03-fingerprint';
+  assert.equal(parseArgs([], { IOS_FCM_TEST_B03_SHA256: sha }).b03Fingerprint, undefined);
+  assert.deepEqual(parseArgs([preview], {}), { printB03Fingerprint: true });
+  assert.equal(parseArgs([flag, sha], {}).b03Fingerprint, sha);
+  for (const args of [
+    [flag],
+    [flag, sha.slice(1)],
+    [flag, 'x'.repeat(64)],
+    [flag, sha, flag, sha],
+    [preview, '--scenario', 'minimal'],
+    [flag, sha, preview],
+  ])
+    assert.throws(() => parseArgs(args, {}), { code: 'QUALIFICATION_CONFIGURATION' });
+});
+
+test('B03 requires the exact tracked unstaged edits and binds the entire inventory', t => {
+  const { identityManifest } = require('../ios-fcm-qualification');
+  const { digest } = require('../lib/ios-fcm-qualification');
+  const root = fs.mkdtempSync('/tmp/ios-fcm-b03-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const edits = [
+    'CHANGELOG.md',
+    'apps/smoke/README.md',
+    'apps/smoke/ios/NotifeeExample/AppDelegate.swift',
+    'apps/smoke/ios/NotifeeExample/Info.plist',
+    'scripts/__tests__/helpers/ios-fcm-lifecycle.js',
+    'scripts/__tests__/ios-fcm-controller.test.js',
+    'scripts/__tests__/ios-fcm-qualification.test.js',
+    'scripts/ios-fcm-qualification.js',
+    'scripts/lib/ios-fcm-qualification.js',
+  ];
+  const paths = [...edits, 'scripts/send-test-fcm.js', 'apps/smoke/App.tsx'].sort();
+  const sources = [
+    'apps/smoke/node_modules/@react-native-firebase/messaging/ios/RNFBMessaging/RNFBMessaging+AppDelegate.m',
+    'apps/smoke/ios/Pods/FirebaseMessaging/FirebaseMessaging/Sources/FIRMessaging.m',
+    'apps/smoke/ios/Pods/FirebaseMessaging/FirebaseMessaging/Sources/Token/FIRMessagingTokenManager.m',
+    'apps/smoke/ios/Pods/GoogleUtilities/GoogleUtilities/AppDelegateSwizzler/GULAppDelegateSwizzler.m',
+  ];
+  for (const file of [...paths, ...sources]) {
+    const full = path.join(root, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, file);
+    fs.chmodSync(full, 0o644);
+  }
+  const data = {
+    head: 'base',
+    branch: 'main',
+    status: edits.map(file => ' M ' + file + '\n').join(''),
+    staging: '',
+    tracked: paths.join('\0') + '\0',
+    flags: paths.map(file => 'H ' + file + '\0').join(''),
+    untracked: '',
+  };
+  const entry = file => ({ path: file, sha256: digest(file) });
+  const fingerprint = input =>
+    digest(
+      JSON.stringify({
+        head: input.head,
+        branch: input.branch,
+        status: input.status,
+        files: (input.tracked + input.untracked)
+          .split('\0')
+          .filter(Boolean)
+          .sort()
+          .map(file => ({ path: file, mode: 0o644, sha256: digest(file) })),
+        installedSources: sources.map(entry),
+      }),
+    );
+  const mismatch = { code: 'CANDIDATE_IDENTITY_MISMATCH' };
+  const sha = fingerprint(data);
+  assert.throws(() => identityManifest(root, data), mismatch);
+  const toolingOnly = { ...data, status: ' M scripts/send-test-fcm.js\n' };
+  assert.doesNotThrow(() => identityManifest(root, toolingOnly));
+  assert.equal(identityManifest(root, data, sha).fingerprint, sha);
+  for (const change of [
+    toolingOnly,
+    { staging: 'CHANGELOG.md\n' },
+    {
+      tracked: data.tracked.replace('scripts/send-test-fcm.js\0', ''),
+      flags: data.flags.replace('H scripts/send-test-fcm.js\0', ''),
+      untracked: 'scripts/send-test-fcm.js\0',
+    },
+    { flags: data.flags.replace(/^H/, 'S') },
+    { flags: data.flags.replace(/^H/, 'h') },
+    { tracked: data.tracked.replace('CHANGELOG.md\0', '') },
+    { status: data.status + ' M scripts/send-test-fcm.js\n' },
+    { status: data.status + ' M apps/smoke/App.tsx\n' },
+    { status: data.status.replace(edits[0], edits[1]) },
+    ...['M ', 'MM', ' D', ' T', '??', ' R', ' A'].map(code => ({
+      status: data.status.replace(/^ M/, code),
+    })),
+  ]) {
+    const dirty = { ...data, ...change };
+    // Even a freshly computed digest cannot expand the allowlist.
+    assert.throws(() => identityManifest(root, dirty, fingerprint(dirty)), mismatch);
+  }
+  for (const change of [{ head: 'other' }, { branch: 'other' }])
+    assert.throws(() => identityManifest(root, { ...data, ...change }, sha), mismatch);
+  for (const file of [...edits, 'apps/smoke/App.tsx', sources[0]]) {
+    fs.appendFileSync(path.join(root, file), 'drift');
+    assert.throws(() => identityManifest(root, data, sha), mismatch);
+    fs.writeFileSync(path.join(root, file), file);
+  }
+});

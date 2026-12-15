@@ -326,18 +326,18 @@ test('ordinary fixture and fcm-token route remain standard RNFirebase', () => {
   const wrapper = fs.readFileSync(path.join(__dirname, '../smoke-ios-device-e2e.sh'), 'utf8');
   assert.match(wrapper, /fcm-token\)\s+launch_smoke_run "fcm-token"/);
 });
+const smokeHost = path.join(__dirname, '../../apps/smoke/ios/NotifeeExample');
+const pilot = fs.readFileSync(path.join(smokeHost, 'AppDelegate.swift'), 'utf8');
+const driverOptions = {
+  runId: 'run-1',
+  callbackURL: 'http://192.0.2.1:49152',
+  callbackSecret: 'ephemeral',
+  mode: 'default',
+  expected: 'sandbox',
+};
+
 test('generated correction is isolated, public, initial, and leaves original source intact', () => {
-  const original = fs.readFileSync(
-    path.join(__dirname, '../../apps/smoke/ios/NotifeeExample/AppDelegate.swift'),
-    'utf8',
-  );
-  const generated = patchAppDelegate(original, {
-    runId: 'run-1',
-    callbackURL: 'http://192.0.2.1:49152',
-    callbackSecret: 'ephemeral',
-    mode: 'signed-entitlement',
-    expected: 'sandbox',
-  });
+  const generated = patchAppDelegate(pilot, { ...driverOptions, mode: 'signed-entitlement' });
   assert.match(generated, /setAPNSToken\(deviceToken, type: \.sandbox\)/);
   assert.match(generated, /apnsToken == nil/);
   assert.ok(
@@ -347,11 +347,93 @@ test('generated correction is isolated, public, initial, and leaves original sou
   assert.match(generated, /getDeliveredNotifications/);
   assert.match(generated, /notification.request.content.title/);
   assert.doesNotMatch(generated, /currentAPNSInfo|value\(forKey|NSSelectorFromString|SecTask/);
-  assert.equal(
-    fs.readFileSync(
-      path.join(__dirname, '../../apps/smoke/ios/NotifeeExample/AppDelegate.swift'),
-      'utf8',
-    ),
-    original,
+  assert.equal(fs.readFileSync(path.join(smokeHost, 'AppDelegate.swift'), 'utf8'), pilot);
+});
+
+test(
+  'smoke manifest declares one application scene',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const result = require('node:child_process').spawnSync(
+      'plutil',
+      ['-convert', 'json', '-o', '-', path.join(smokeHost, 'Info.plist')],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).UIApplicationSceneManifest, {
+      UIApplicationSupportsMultipleScenes: false,
+      UISceneConfigurations: {
+        UIWindowSceneSessionRoleApplication: [
+          {
+            UISceneConfigurationName: 'Default Configuration',
+            UISceneDelegateClassName: '$(PRODUCT_MODULE_NAME).SceneDelegate',
+          },
+        ],
+      },
+    });
+  },
+);
+
+test('smoke pilot starts one root on scene connection and routes cold and warm URLs', () => {
+  assert.doesNotMatch(pilot, /qualification|setAPNSToken|Timer\.scheduledTimer/);
+  assert.equal(pilot.match(/FirebaseApp\.configure\(\)/g)?.length, 1);
+  assert.equal(pilot.match(/\.startReactNative\(/g)?.length, 1);
+  assert.match(pilot, /delegateClass = SceneDelegate\.self/);
+  const scene = pilot.slice(pilot.indexOf('class SceneDelegate'));
+  const warm = scene.indexOf('openURLContexts URLContexts:');
+  assert.ok(warm > 0);
+  const connect = scene.slice(0, warm);
+  assert.match(connect, /willConnectTo[\s\S]+UIWindow\(windowScene:/);
+  assert.match(
+    connect,
+    /connectionOptions\.urlContexts\.first\?\.url[\s\S]+launchOptions\[\.url\] = url/,
   );
+  assert.match(connect, /\.startReactNative\([\s\S]+launchOptions: launchOptions/);
+  assert.doesNotMatch(connect, /RCTLinkingManager/);
+  assert.match(
+    scene.slice(warm),
+    /RCTLinkingManager\.application\(UIApplication\.shared, open: context\.url,/,
+  );
+});
+
+for (const mode of ['default', 'signed-entitlement']) {
+  test(`scene driver installs delivery observers once during launch (${mode})`, () => {
+    const driver = patchAppDelegate(pilot, { ...driverOptions, mode });
+    assert.equal(driver.match(/UIApplication\.didBecomeActiveNotification/g)?.length, 1);
+    assert.equal(driver.match(/UIApplication\.willResignActiveNotification/g)?.length, 1);
+    assert.equal(driver.match(/^ +qualificationObserveActivity\(\)$/gm)?.length, 1);
+    assert.match(driver, /didFinishLaunchingWithOptions[^}]+qualificationObserveActivity\(\)/);
+    assert.doesNotMatch(driver, /applicationDidBecomeActive|applicationWillResignActive|#if DEBUG/);
+    assert.equal(driver.match(/Timer\.scheduledTimer/g)?.length, 1);
+    assert.match(driver, /qualificationStop\(notification\)[\s\S]+Timer\.scheduledTimer/);
+    assert.match(
+      driver,
+      /qualificationActivation = nil\s+qualificationDeliveryTimer\?\.invalidate\(\)/,
+    );
+    assert.match(
+      driver,
+      /getDeliveredNotifications[\s\S]+userInfo\["gcm\.message_id"\][\s\S]+self\.qualificationActivation == activation[\s\S]+route: "\/delivery"/,
+    );
+    assert.equal(driver.includes('setAPNSToken('), mode === 'signed-entitlement');
+    const scene = source =>
+      source.slice(
+        source.indexOf('class SceneDelegate'),
+        source.indexOf('class ReactNativeDelegate'),
+      );
+    assert.equal(scene(driver), scene(pilot));
+    assert.match(driver, /Bundle\.main\.url\(forResource: "main", withExtension: "jsbundle"\)/);
+  });
+}
+
+test('driver refuses missing or ambiguous injection points', () => {
+  for (const anchor of [
+    'import FirebaseCore',
+    'class AppDelegate: UIResponder, UIApplicationDelegate {',
+    'FirebaseApp.configure()',
+    pilot.slice(pilot.indexOf('#if DEBUG'), pilot.indexOf('#endif') + 6),
+  ]) {
+    for (const source of [pilot.replace(anchor, ''), pilot + '\n' + anchor]) {
+      rejected(() => patchAppDelegate(source, driverOptions), 'QUALIFICATION_CONFIGURATION');
+    }
+  }
 });
