@@ -246,6 +246,7 @@ test('actual driver template does not request a token when generation authorizat
   context.pending = { command: { id: 'command', action: 'regenerate' } };
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let tokens = 0;
+  let generationRequests = 0;
   const template = fs.readFileSync(
     path.join(__dirname, '../fixtures/ios-fcm-qualification/App.tsx.template'),
     'utf8',
@@ -263,7 +264,7 @@ test('actual driver template does not request a token when generation authorizat
     );
   const driver = {
     setTimeout,
-    getMessaging: () => ({}),
+    getMessaging: () => ({ isAutoInitEnabled: false }),
     getAPNSToken: async () => 'apns',
     deleteToken: async () => {},
     getToken: async () => {
@@ -272,6 +273,7 @@ test('actual driver template does not request a token when generation authorizat
     },
     fetch: async (url, options) => {
       if (JSON.parse(options.body).kind === 'generation-started') {
+        generationRequests++;
         context.stopped = true;
         context.error = new QualificationError('QUALIFICATION_INTERRUPTED', 'Synthetic signal');
       }
@@ -281,10 +283,98 @@ test('actual driver template does not request a token when generation authorizat
   vm.runInNewContext(source + '\nglobalThis.execute = execute;', driver);
   try {
     await assert.rejects(driver.execute({ id: 'command', action: 'regenerate' }));
+    assert.equal(generationRequests, 1);
     assert.equal(tokens, 0);
     assert.equal(context.error.code, 'QUALIFICATION_INTERRUPTED');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('real sender receipts survive controller closure without promoting mocked observations', async () => {
+  const result = await lifecycle({ realSender: true });
+  cleaned(result);
+  assert.equal(result.report.transport.length, 2);
+  for (const receipt of result.report.transport) {
+    assert.equal(receipt.acceptance, 'ACCEPTED');
+    assert.equal(receipt.delivery, 'NOT_OBSERVED');
+    assert.equal(receipt.expected, 'sandbox');
+    assert.equal(receipt.observed, 'UNKNOWN');
+    assert.match(receipt.buildSHA256, /^[a-f0-9]{64}$/);
+    assert.equal(receipt.fcmSHA256, result.report.qualification.fcm.sha256);
+    assert.equal(receipt.apnsSHA256, result.report.qualification.apns.apnsSHA256);
+    assert.ok(receipt.registrationPid > 0);
+  }
+  assert.notEqual(result.report.transport[0].id, result.report.transport[1].id);
+});
+
+test('T0 failure retains a redacted provider refusal and blocks functional sends', async () => {
+  const result = await lifecycle({
+    realSender: true,
+    transportError: {
+      code: 'messaging/invalid-argument',
+      message: 'APNs device token is invalid.',
+      httpResponse: { status: 400, headers: {}, data: 'unrelated-secret' },
+    },
+  });
+  cleaned(result);
+  assert.deepEqual(result.state.sends, ['T0']);
+  assert.equal(result.report.runtimeStatus, 'BLOCKED');
+  assert.equal(result.report.transport.length, 1);
+  assert.equal(result.report.transport[0].acceptance, 'REJECTED');
+  assert.equal(result.report.transport[0].error.detail, 'APNS_INVALID_TOKEN');
+  assert.ok(!JSON.stringify(result.report).includes('unrelated-secret'));
+});
+
+test('native readback correlates both IDs and title independently of NSE qualification', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const wrongTitle of [true, false]) {
+    const result = await lifecycle({
+      realSender: true,
+      realReadback: true,
+      fastTimeout: true,
+      wrongTitle,
+      retain: true,
+    });
+    t.after(() => fs.rmSync(result.root, { recursive: true }));
+    cleaned(result);
+    assert.deepEqual(result.state.sends, ['T0']);
+    assert.equal(result.rejected, 'NSE_EXECUTION_UNPROVEN');
+    assert.equal(result.report.transport.length, 1);
+    const receipt = result.report.transport[0];
+    assert.equal(receipt.acceptance, 'ACCEPTED');
+    assert.equal(receipt.delivery, wrongTitle ? 'NOT_OBSERVED' : 'DELIVERED');
+    assert.equal(receipt.events.length, wrongTitle ? 0 : 1);
+    const dir = path.join(result.root, 'evidence');
+    const files = fs.readdirSync(dir, { recursive: true });
+    const leaks = files.filter(file => {
+      const entry = path.join(dir, file);
+      return fs.lstatSync(entry).isFile() && fs.readFileSync(entry).includes('unrelated-fixture-');
+    });
+    assert.deepEqual(leaks, []);
+    const readback = files.find(file => file.endsWith('-readback.json'));
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, readback), 'utf8'));
+    assert.equal(saved.displayedMatch, true);
+    assert.equal(saved.nativeMessageMatch, true);
+    assert.equal(saved.titleMatch, !wrongTitle);
+  }
+});
+
+test('native readback with matching local content cannot establish push delivery', async () => {
+  for (const options of [
+    { nativeRemote: false },
+    { nativeRemote: 'true' },
+    { splitReceipt: true },
+  ]) {
+    const result = await lifecycle({
+      realSender: true,
+      realReadback: true,
+      fastTimeout: true,
+      ...options,
+    });
+    assert.equal(result.report.transport[0].delivery, 'NOT_OBSERVED');
+    assert.equal(result.rejected, 'DEVICE_DELIVERY_UNPROVEN');
   }
 });

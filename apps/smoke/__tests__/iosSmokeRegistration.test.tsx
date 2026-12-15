@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, Platform } from 'react-native';
+import { Linking, NativeModules, Platform } from 'react-native';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import {
   getAPNSToken,
@@ -9,6 +9,7 @@ import {
 } from '@react-native-firebase/messaging/lib/modular';
 import App from '../App';
 
+const registration = jest.fn();
 const apns = jest.mocked(getAPNSToken);
 const token = jest.mocked(getToken);
 const register = jest.mocked(registerDeviceForRemoteMessages);
@@ -31,6 +32,8 @@ async function mount(initialSceneURL?: string) {
 }
 beforeEach(() => {
   jest.useFakeTimers();
+  NativeModules.SmokeMessaging = { registration };
+  registration.mockReset().mockResolvedValue({ state: 'sandbox', generation: 1 });
   jest.clearAllMocks();
   Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
   globalThis.fetch = post as unknown as typeof globalThis.fetch;
@@ -106,7 +109,7 @@ test('an APNs read failure is terminal and does not request FCM', async () => {
   apns.mockRejectedValueOnce(new Error('APNs read failed'));
   await route('denied');
   expect(token).not.toHaveBeenCalled();
-  expect(outcome()[0][1]).toMatchObject({ status: 'FAIL', reason: 'APNs read failed' });
+  expect(outcome()[0][1]).toMatchObject({ status: 'FAIL', reason: 'registration_error' });
 });
 test.each(['apns', 'fcm'] as const)(
   'deadline stops late %s work and a subsequent call can succeed',
@@ -201,4 +204,40 @@ test('unregistered and registered without a token are distinct, then a late call
   expect(outcome()[1][1].status).toBe('PASS');
   expect(token).toHaveBeenCalledTimes(1);
   expect(register).not.toHaveBeenCalled();
+});
+
+test.each(['failed', 'mismatch', 'unknown', 'production', undefined])(
+  'cached bytes cannot qualify registration with state %s',
+  async state => {
+    await mount();
+    registration.mockResolvedValue({ state, generation: 1 });
+    await route('mismatch');
+    expect(token).not.toHaveBeenCalled();
+    expect(outcome()[0][1].status).toBe('FAIL');
+  },
+);
+
+test('pending association gates cached bytes and generation detects ABA rotation', async () => {
+  await mount();
+  registration.mockResolvedValueOnce({ state: 'pending' });
+  const result = route('pending');
+  await jest.advanceTimersByTimeAsync(100);
+  expect(token).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(200);
+  await result;
+  expect(outcome()[0][1].status).toBe('PASS');
+  token.mockImplementationOnce(async () => {
+    registration.mockResolvedValue({ state: 'sandbox', generation: 3 });
+    return 'synthetic';
+  });
+  await route('rotate');
+  expect(outcome()[1][1].status).toBe('FAIL');
+});
+
+test('native SDK error text is never included in an iOS token receipt', async () => {
+  await mount();
+  token.mockRejectedValueOnce(new Error('SDK detail with synthetic-token-value'));
+  await route('sdk');
+  expect(outcome()[0][1].status).toBe('FAIL');
+  expect(JSON.stringify(outcome())).not.toContain('synthetic-token-value');
 });

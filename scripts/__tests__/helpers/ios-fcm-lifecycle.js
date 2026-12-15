@@ -36,7 +36,7 @@ async function lifecycle(options = {}) {
   };
   const children = new Map();
   let nextPID = 10000;
-  let session, config, callbackContext;
+  let session, config, callbackContext, sent, relay;
   const proc = Object.assign(new EventEmitter(), {
     env: { ...process.env },
     execPath: process.execPath,
@@ -165,7 +165,10 @@ async function lifecycle(options = {}) {
       afterSignal: state.signalCount > 0,
       label,
     });
-    if (command === 'idevicesyslog') return child;
+    if (command === 'idevicesyslog') {
+      relay = child;
+      return child;
+    }
     queueMicrotask(() => {
       if (child.done) return;
       if (command === 'bash' && options.hostileCoreParent)
@@ -199,6 +202,7 @@ async function lifecycle(options = {}) {
         }
         if (args.includes('install')) {
           state.installed = args.at(-1).includes('standard-fixture') ? 'STANDARD' : 'DRIVER';
+          if (state.installed === 'STANDARD') state.autoInit = options.autoInit !== false;
           result = {
             installedApplications: [
               { bundleID: 'fixture', installationURL: 'file:///fixture.app/' },
@@ -317,7 +321,7 @@ async function lifecycle(options = {}) {
         },
         inspectCompiledRNFirebase: () => ({ automaticEnvironment: 'sandbox' }),
       };
-    if (name === './lib/ios-fcm-qualification')
+    if (name === './lib/ios-fcm-qualification' && !options.realReadback)
       return {
         ...lib,
         runMatrix: async input =>
@@ -345,6 +349,11 @@ async function lifecycle(options = {}) {
                   send: async () => {
                     state.sends.push(request.qualification.phase);
                     if (state.signalCount) state.afterSignalSends++;
+                    if (options.transportError) throw options.transportError;
+                    if (options.realReadback) {
+                      sent = request.correlationId;
+                      relay.stdout.write('NotifyKitNSE didReceive unrelated-fixture-relay\n');
+                    }
                     return 'projects/fixture/messages/witness';
                   },
                 }),
@@ -396,7 +405,6 @@ async function lifecycle(options = {}) {
         return;
       }
       state.settings++;
-      state.autoInit = options.autoInit !== false;
       await post('/result', {
         commandId: command.id,
         status: 'OK',
@@ -436,8 +444,47 @@ async function lifecycle(options = {}) {
       state.tokens++;
       if (state.signalCount) state.afterSignalTokens++;
       await post('/token', { commandId: command.id, token: 'synthetic-fcm-token' });
+    } else if (action === 'read' && options.realReadback) {
+      const timestamp = new Date().toISOString();
+      const title = options.wrongTitle
+        ? 'unrelated-fixture-title'
+        : 'NotifyKit Smoke minimal ' + sent;
+      await post('/delivery', {
+        timestamp,
+        notifications: [
+          { messageId: 'unrelated-fixture-message', title: 'unrelated-fixture-title' },
+          {
+            messageId: 'witness',
+            title,
+            remote: options.nativeRemote ?? true,
+            correlationId: options.splitReceipt ? 'another-case' : sent,
+            notificationId: 'smoke-' + sent,
+            requestId: 'unrelated-fixture-request',
+          },
+        ],
+      });
+      await post('/result', {
+        commandId: command.id,
+        status: 'OK',
+        result: {
+          timestamp,
+          displayed: [
+            { id: 'unrelated-fixture-id', notification: { title: 'unrelated-fixture-title' } },
+            {
+              id: 'smoke-' + sent,
+              remote: true,
+              notification: { title: 'unrelated-fixture-title' },
+            },
+          ],
+        },
+      });
+      return;
     }
-    await post('/result', { commandId: command.id, status: 'OK', result: { apnsPresent: true } });
+    await post('/result', {
+      commandId: command.id,
+      status: 'OK',
+      result: { apnsPresent: true, autoInitEnabled: state.autoInit },
+    });
   };
   const context = {
     require: req,

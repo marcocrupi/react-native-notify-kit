@@ -38,18 +38,25 @@ The iOS 15.1+ host uses one UIKit scene, including when built with the iOS 27 SD
 The app delegate configures Firebase and the React Native factory once. The scene
 owns the window. Debug loads `index` from Metro and Release loads `main.jsbundle`.
 
-When RNFirebase receives a background FCM message before a scene connects, the
-app initializes the React Native host without a window. The handler in `index.js`
-can then run before the first UI mount. The scene reuses the host and passes its
-first URL as a root property because the host already captured its launch options.
-The hook relies on RNFirebase 21.14's internal `RNFBMessagingDidReceiveRemoteNotification`
-notification. Recheck it and the native completion path when updating RNFirebase.
+Only this private app disables the Firebase app delegate proxy. RNFirebase 21.14
+still requests APNs registration on launch, forwards Messaging token refreshes and
+chains its UN delegate with NotifyKit. The app supplies the APNs success, failure and
+fetch selectors before launch. It forwards fetches to Firebase Messaging for metrics.
+Recheck those responsibilities if enabling Analytics or Auth or upgrading RNFirebase.
+
+A background FCM fetch can initialize the existing React Native host without a window.
+The scene reuses it and passes the first URL as a root property. The iOS handler in
+`index.js` takes each fetch from the private native module, including overlapping
+requests. Native code waits for that request's JS result and fails it after 25 seconds
+if JS stalls. Data-only messages exercise notification reconstruction without posting
+a local notification. A display returns newData, no update returns noData and errors
+return failed. Android continues to use the RNFirebase background handler.
 
 For a [silent update](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app),
 use only synthetic data and `apns.payload.aps.contentAvailable: true` in Firebase Admin.
 Verify the APNs payload contains `content-available: 1` with no alert, badge or sound.
 Use headers `apns-push-type: background` and `apns-priority: 5`. Correlate the native
-fetch callback with the RNFirebase handler and completion before opening the app.
+fetch callback with the JS handler and completion before opening the app.
 iOS may delay or skip delivery. An alert processed by the NSE cannot verify this path.
 
 To check native routing, launch the stopped app with
@@ -63,28 +70,32 @@ cannot establish that UIKit delivered the original URL.
 
 ## Physical iOS FCM qualification
 
-The ordinary app and `scripts/smoke-ios-device-e2e.sh fcm-token` retain standard
-RNFirebase integration. The button and URL share an in-flight request. They wait for
-APNs bytes, check them again after fetching FCM and stop after 30 seconds. The token
-URL has no Metro replay. A successful callback only proves local token acquisition.
-Notification authorization, APNs registration, token association and delivery are
-separate checks. In particular, RNFirebase 21.14 selects production in Release even
-when a development profile signs the app. Firebase can also set the token from the
-profile. The first association wins for identical bytes. Check the actual environment
-and use the signed-entitlement qualifier below for controlled delivery tests.
+See [Transport receipts](../../scripts/FCM-TRANSPORT.md) for redacted attempt records and retry handling.
+
+The standard smoke supports Development signing for iOS FCM in Debug and Release.
+Verify the signed app's `aps-environment` with `codesign` before using it. The app
+also requires an embedded development profile for the bundle and sets the first
+Messaging APNs token explicitly to sandbox. An unknown first setter, a missing or
+unreadable profile, a registration error or a change during acquisition fails the check.
+The profile check alone cannot certify an artifact's signature or the remote binding.
+
+The button and `scripts/smoke-ios-device-e2e.sh fcm-token` share one in-flight request.
+They wait for registration and APNs bytes and check both again after fetching FCM.
+The deadline is 30 seconds. The URL has no Metro replay. A successful callback
+proves local acquisition only. Validate delivery separately with a correlated push.
 
 Physical qualification uses a generated driver in an isolated `/tmp` copy:
 
 ```sh
-# Default callback: a development-signed Release artifact stops before token acquisition.
+# Negative control. Default mode requires the proxy and stops on this pilot.
 node scripts/ios-fcm-qualification.js --configuration Release
 
 # Explicit smoke-only correction for the signed APNs environment.
 node scripts/ios-fcm-qualification.js --configuration Release \
   --apns-association signed-entitlement --scenario minimal
 
-# Default RNFirebase callback with a Debug artifact.
-node scripts/ios-fcm-qualification.js --configuration Debug --scenario minimal
+# Debug also needs explicit association.
+node scripts/ios-fcm-qualification.js --configuration Debug --apns-association signed-entitlement --scenario minimal
 
 node --test scripts/__tests__/*.test.js
 ```
@@ -114,8 +125,8 @@ inspect the difference and repeat review before running on a device.
 
 `aps-environment` extracted from the **signed app** determines sandbox/production.
 The qualifier also inspects the actual compiled RNFirebase callback. Missing or
-unverifiable evidence stops the run. The opt-in correction disables swizzling in
-the temporary app and controls the first APNs association through public APIs;
+unverifiable evidence stops the run. The signed-entitlement driver keeps the proxy
+disabled, replaces the pilot callbacks and controls the first APNs association through public APIs;
 it then deletes the cached FCM token and requests a token after APNs readiness.
 
 One minimal real T0 push must return an FCM message ID and produce matching device
@@ -126,9 +137,11 @@ or credentials. The qualifier removes its generated workspace and stops its driv
 and callback/log processes at closure.
 After a device run it reinstalls the signed, unlaunched standard fixture preserved
 before diagnostic generation, then removes both temporary artifacts. The restored
-fixture uses standard RNFirebase wiring and carries no qualification authorization.
-It also restores the fixture's configured auto-init setting through the public API;
-the diagnostic setting is not left persisted on the device.
+fixture uses the ordinary smoke wiring and carries no qualification authorization.
+Only the temporary driver plist disables auto-init. A stored true override blocks
+qualification. The driver reads existing permission and auto-init state without
+prompting or writing overrides. Its cleanup receipt verifies the diagnostic setting
+before pilot replacement. It cannot certify the pilot's runtime value after replacement.
 
 The device wrapper's `fcm-qualify`, `fcm-minimal`, `fcm-ios-attachment`, and F4 `send/all`
 use this controller and the existing `send-test-fcm.js` sender. Set

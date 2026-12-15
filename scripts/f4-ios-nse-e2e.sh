@@ -77,7 +77,7 @@ Environment:
   IOS_DEVICE_ID       Physical iOS device identifier. If unset, the first connected device is used.
   DEVELOPMENT_TEAM   Apple Developer Team ID for physical device signing.
   IOS_FCM_CONFIGURATION  Debug or Release (default Release).
-  IOS_FCM_APNS_ASSOCIATION  default or explicit signed-entitlement correction.
+  IOS_FCM_APNS_ASSOCIATION  Use signed-entitlement. Default requires an enabled proxy.
   BUNDLE_ID          App bundle identifier for launch hints. Default: $DEFAULT_BUNDLE_ID
   F4_LOG_DIR         Optional log directory. Default: /tmp/notifykit-f4-ios-nse-<timestamp>
 
@@ -86,7 +86,7 @@ Notes:
   - cleanup reverts apps/smoke/ios and removes apps/smoke/ios/$EXPECTED_NSE_TARGET.
   - send/all use the shared physical FCM qualifier and existing sender in an isolated /tmp copy.
   - Signed aps-environment preflight, token regeneration and real T0 delivery gate every functional send.
-  - Ordinary smoke fcm-token remains standard RNFirebase integration.
+  - Ordinary smoke fcm-token verifies local Development registration only.
 EOF
 }
 

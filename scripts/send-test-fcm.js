@@ -20,6 +20,7 @@
  */
 
 const path = require('path');
+const { startAttempt } = require('./lib/fcm-attempt');
 
 const SERVICE_ACCOUNT_PATH = path.resolve(__dirname, '..', 'firebase-notifykittest.json');
 const IOS_TOKEN_ENV_KEYS = ['IOS_FCM_TOKEN', 'FCM_TOKEN'];
@@ -376,19 +377,30 @@ async function sendScenario(
   }
   if (qualification) {
     qualification.log?.({ scenario, correlationId, payloadSizeBytes: payload.sizeBytes });
-  } else {
-    console.log('Sending FCM message:');
-    console.log('  Token:', token.substring(0, 20) + '...');
-    console.log('  Scenario:', scenario);
-    if (correlationId.length > 0) console.log('  Correlation ID:', correlationId);
-    console.log('  Payload size:', payload.sizeBytes, 'bytes');
   }
+  const attempt = startAttempt({ ...qualification?.registration, token, correlationId });
   // This check must remain synchronous and adjacent to the sole transport side effect.
   const authorization = qualification?.authorizeSend();
   if (authorization && typeof authorization.then === 'function')
     throw new Error('Sender authorization must be synchronous.');
-  const messageId = await admin.getMessaging().send(payload);
+  let messageId, transport;
+  try {
+    messageId = await admin.getMessaging().send(payload);
+    transport = attempt.accept(messageId);
+  } catch (error) {
+    transport = attempt.fail(error);
+  }
+  if (qualification) qualification.recordAttempt?.(transport);
+  else console.log(JSON.stringify({ scenario, transport }));
+  if (transport.acceptance !== 'ACCEPTED') {
+    const error = new Error('FCM acceptance unconfirmed. See the transport receipt.');
+    error.code =
+      transport.acceptance === 'REJECTED' ? transport.error.code : 'FCM_ACCEPTANCE_UNKNOWN';
+    error.transport = transport;
+    throw error;
+  }
   return {
+    transport,
     messageId,
     scenario,
     correlationId,
@@ -409,7 +421,7 @@ async function main() {
   }
 
   if (args.error) {
-    console.error(args.error);
+    console.error('Invalid arguments.');
     printUsage(process.stderr);
     process.exit(1);
   }
@@ -431,26 +443,23 @@ async function main() {
   }
 
   if (!hasScenario(scenario)) {
-    console.error(`Unknown scenario: ${scenario}`);
+    console.error('Unknown scenario.');
     printUsage(process.stderr);
     process.exit(1);
   }
 
   try {
-    const { messageId } = await sendScenario({ token, scenario, correlationId });
-    console.log('Successfully sent. Message ID:', messageId);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Send failed:', message);
-    process.exit(1);
+    await sendScenario({ token, scenario, correlationId });
+  } catch {
+    console.error('Send failed. Check the transport receipt or local prerequisites.');
+    process.exitCode = 1;
   }
 }
 
 if (require.main === module) {
-  main().catch(err => {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Unexpected failure:', message);
-    process.exit(1);
+  main().catch(() => {
+    console.error('Unexpected failure.');
+    process.exitCode = 1;
   });
 }
 

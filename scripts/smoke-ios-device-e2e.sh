@@ -89,12 +89,12 @@ Exit codes:
 
 Notes:
   - Local/deep-link commands use the already-installed standard fixture.
-  - fcm-token retains ordinary RNFirebase token acquisition; it does not qualify an APNs route.
+  - fcm-token verifies local Development registration. Delivery needs a separate check.
   - fcm-qualify, fcm-minimal and fcm-ios-attachment run the physical qualification controller.
     It builds/installs an isolated /tmp driver, inspects signed entitlements, regenerates
     the token and requires real T0 delivery before functional sends.
   - IOS_FCM_CONFIGURATION defaults to Release; IOS_FCM_APNS_ASSOCIATION defaults to default.
-    Explicitly set IOS_FCM_APNS_ASSOCIATION=signed-entitlement for the smoke-only correction.
+    Explicitly set IOS_FCM_APNS_ASSOCIATION=signed-entitlement for this proxy-disabled pilot.
   - The smoke app must already be installed on the selected physical device.
   - Scenario commands launch the deep link and wait for a matching HTTP callback.
   - Scenario commands use devicectl --terminate-existing by default; pass

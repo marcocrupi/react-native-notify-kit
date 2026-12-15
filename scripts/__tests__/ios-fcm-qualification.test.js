@@ -446,3 +446,26 @@ test('driver refuses missing or ambiguous injection points', () => {
     }
   }
 });
+
+test('driver replaces the entire pilot registration and has a single owner', () => {
+  const driver = patchAppDelegate(pilot, { ...driverOptions, mode: 'signed-entitlement' });
+  assert.equal(driver.match(/didRegisterForRemoteNotificationsWithDeviceToken/g)?.length, 1);
+  assert.equal(driver.match(/didFailToRegisterForRemoteNotificationsWithError/g)?.length, 1);
+  assert.doesNotMatch(driver, /SmokeAPNs|isAutoInitEnabled\s*=/);
+  assert.match(driver, /notification.request.trigger is UNPushNotificationTrigger/);
+  assert.match(driver, /userInfo\["notifee_data"\]/);
+  assert.equal(driver.match(/import FirebaseMessaging/g)?.length, 1);
+  const plist = fs.readFileSync(path.join(smokeHost, 'Info.plist'), 'utf8');
+  if (!pilot.includes('SmokeAPNs.shared.register(')) {
+    assert.doesNotMatch(plist, /FirebaseAppDelegateProxyEnabled/);
+    assert.match(driver, /application\.registerForRemoteNotifications/);
+    return;
+  }
+  assert.doesNotMatch(driver, /application\.registerForRemoteNotifications/);
+  assert.match(plist, /<key>FirebaseAppDelegateProxyEnabled<\/key>\s*<false\/>/);
+  assert.match(pilot, /fetchCompletionHandler completion/);
+  rejected(
+    () => patchAppDelegate(pilot.replace('SmokeAPNs.shared.fail()', 'changed()'), driverOptions),
+    'QUALIFICATION_CONFIGURATION',
+  );
+});

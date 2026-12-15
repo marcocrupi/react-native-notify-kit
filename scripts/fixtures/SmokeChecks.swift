@@ -6,7 +6,7 @@ func check(_ value: Bool, _ label: String) {
   failed = failed || !value
 }
 func receive(_ info: [String: Any]) {
-  NotificationCenter.default.post(name: .init("RNFBMessagingDidReceiveRemoteNotification"), object: info)
+  delegate.application(app, didReceiveRemoteNotification: info) { _ in }
 }
 let background = CommandLine.arguments.contains("background")
 let icon = CommandLine.arguments.contains("icon")

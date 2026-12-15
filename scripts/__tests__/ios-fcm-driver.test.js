@@ -24,7 +24,7 @@ function driver(overrides = {}) {
     );
   const context = {
     setTimeout,
-    getMessaging: () => ({}),
+    getMessaging: () => ({ isAutoInitEnabled: false }),
     getAPNSToken: async () => 'a'.repeat(64),
     deleteToken: async () => calls.push('deleteToken'),
     getToken: async () => {
@@ -43,8 +43,9 @@ function driver(overrides = {}) {
 }
 
 test('actual generated driver awaits delete completion before fresh token request', async () => {
-  const d = driver();
+  const d = driver({ getMessaging: () => ({ isAutoInitEnabled: false }) });
   await d.execute({ id: 'command', action: 'regenerate' });
+  assert.equal(d.calls.at(-1).body.result.autoInitEnabled, false);
   assert.deepEqual(
     d.calls.map(value => (typeof value === 'string' ? value : value.body.kind || value.route)),
     [
@@ -81,7 +82,7 @@ test('actual driver APNs absence prevents token deletion and generation', async 
   assert.equal(d.calls.at(-1).body.errorCode, 'APNS_TOKEN_UNAVAILABLE');
 });
 
-test('actual driver restores the standard fixture auto-init setting without requesting a token', async () => {
+test('driver cleanup leaves the stored override untouched even if pilot plist defaults to true', async () => {
   const messaging = { isAutoInitEnabled: false };
   const d = driver({
     getMessaging: () => messaging,
@@ -92,5 +93,21 @@ test('actual driver restores the standard fixture auto-init setting without requ
   });
   await d.execute({ id: 'cleanup', action: 'restore-settings' });
   assert.equal(d.calls.at(-1).body.status, 'OK');
-  assert.equal(d.calls.at(-1).body.result.autoInitEnabled, true);
+  assert.equal(d.calls.at(-1).body.result.autoInitEnabled, false);
+  assert.equal(messaging.isAutoInitEnabled, false);
+});
+
+test('driver stops before token deletion on an active auto-init override', async () => {
+  const d = driver({ getMessaging: () => ({ isAutoInitEnabled: true }) });
+  await d.execute({ id: 'command', action: 'regenerate' });
+  assert.equal(d.calls.at(-1).body.status, 'ERROR');
+  assert.ok(!d.calls.includes('deleteToken') && !d.calls.includes('getToken'));
+});
+
+test('readiness reads permission without prompting', async () => {
+  const d = driver({
+    notifee: { getNotificationSettings: async () => ({ authorizationStatus: 2 }) },
+  });
+  await d.execute({ id: 'command', action: 'readiness' });
+  assert.equal(d.calls.at(-1).body.result.settings.authorizationStatus, 2);
 });

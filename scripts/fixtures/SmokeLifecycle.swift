@@ -86,3 +86,18 @@ enum RCTLinkingManager {
     return true
   }
 }
+enum UIBackgroundFetchResult { case newData, noData, failed }
+class Messaging {
+  static let shared = Messaging()
+  static func messaging() -> Messaging { shared }
+  enum TokenType { case sandbox, prod }
+  var apnsToken: Data?
+  var writes = 0
+  var sandbox = false
+  func setAPNSToken(_ token: Data, type: TokenType) {
+    writes += 1
+    sandbox = type == .sandbox
+    apnsToken = token
+  }
+  func appDidReceiveMessage(_ info: [AnyHashable: Any]) {}
+}

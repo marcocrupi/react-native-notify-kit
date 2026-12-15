@@ -53,11 +53,11 @@ test('qualification authorization executes immediately before the existing trans
     dependencies(async payload => {
       calls.push('send');
       assert.equal(payload.token, 'private-token');
-      return 'message-1';
+      return 'projects/fixture/messages/message-1';
     }),
   );
   assert.deepEqual(calls, ['minimal', 'authorize', 'send']);
-  assert.equal(result.messageId, 'message-1');
+  assert.equal(result.messageId, 'projects/fixture/messages/message-1');
   assert.match(result.rawTitle, /T0 RAW/);
   assert.notEqual(result.rawTitle, result.expectedTitle);
   assert.ok(!JSON.stringify(result).includes('private-token'));

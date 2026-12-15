@@ -3,6 +3,7 @@ import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
 import FirebaseCore
+import FirebaseMessaging
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -27,22 +28,48 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
 
-    // RNFirebase 21 posts this before waiting for setBackgroundMessageHandler.
-    // A background delivery need not connect a UIWindowScene.
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(startBackgroundHostIfNeeded(_:)),
-      name: Notification.Name("RNFBMessagingDidReceiveRemoteNotification"),
-      object: nil
-    )
-
     return true
   }
 
-  @objc private func startBackgroundHostIfNeeded(_ notification: Notification) {
-    guard UIApplication.shared.applicationState == .background,
-          let info = notification.object as? [String: Any],
-          info["gcm.message_id"] != nil,
+  func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    SmokeAPNs.shared.register(deviceToken, development: SmokeAPNs.supported)
+  }
+
+  func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    SmokeAPNs.shared.fail()
+  }
+
+  // With the proxy disabled this selector must exist before RNFB observes launch.
+  // Never pass the fetch completion to a second delegate.
+  func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any],
+                   fetchCompletionHandler completion: @escaping (UIBackgroundFetchResult) -> Void) {
+    guard let id = info["gcm.message_id"] as? String, !id.isEmpty else {
+      completion(.noData)
+      return
+    }
+    _ = Messaging.messaging().appDidReceiveMessage(info)
+    let aps = info["aps"] as? [String: Any]
+    // RNFB's UN delegate already handles ordinary visible notifications.
+    guard (aps?["content-available"] as? NSNumber)?.intValue == 1 else {
+      completion(.noData)
+      return
+    }
+
+    var data: [String: String] = [:]
+    for (key, value) in info {
+      guard let key = key as? String, let value = value as? String,
+            !key.hasPrefix("gcm."), !key.hasPrefix("google."), key != "aps" else { continue }
+      data[key] = value
+    }
+    var payload: [String: Any] = ["messageId": id, "data": data,
+                                  "foreground": application.applicationState == .active]
+    if let alert = aps?["alert"] as? [String: Any] {
+      payload["notification"] = alert.filter { ["title", "body"].contains($0.key) && $0.value is String }
+    } else if let body = aps?["alert"] as? String {
+      payload["notification"] = ["body": body]
+    }
+    SmokeFetches.shared.receive(payload, completion: completion)
+    guard application.applicationState == .background,
           !startedForBackground, window == nil, detachedRoot == nil,
           let factory = reactNativeFactory else { return }
 

@@ -8,6 +8,7 @@ jest.mock('react-native-notify-kit', () => {
     default: {
       ...defaultExport,
       getInitialNotification: jest.fn(async () => null),
+      buildFcmNotification: jest.fn(() => null),
       handleFcmMessage: jest.fn(async () => undefined),
       setFcmConfig: jest.fn(),
       setNotificationConfig: jest.fn(async () => undefined),

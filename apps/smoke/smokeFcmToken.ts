@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import {
   getAPNSToken,
   getMessaging,
@@ -9,16 +9,28 @@ import {
 let pending: Promise<string> | undefined;
 
 export function getSmokeFcmToken(): Promise<string> {
-  const messaging = getMessaging();
-  if (Platform.OS !== 'ios') return getToken(messaging);
+  if (Platform.OS !== 'ios') return getToken(getMessaging());
   // Share the in-flight check only. Always acquire again on the next request.
-  pending ??= acquireToken(messaging).finally(() => {
-    pending = undefined;
-  });
+  pending ??= acquireToken()
+    .catch(error => {
+      // The URL callback and manual UI must never echo SDK exception text.
+      if (
+        error instanceof Error &&
+        /^(?:apns_registration_failed|apns_unverified|apns_changed|token_missing|fcm_changed|(?:unregistered|apns|fcm)_timeout)$/.test(
+          error.message,
+        )
+      )
+        throw error;
+      throw new Error('registration_error');
+    })
+    .finally(() => {
+      pending = undefined;
+    });
   return pending;
 }
 
-async function acquireToken(messaging: ReturnType<typeof getMessaging>): Promise<string> {
+async function acquireToken(): Promise<string> {
+  const messaging = getMessaging();
   let phase = 'apns';
   const timeoutMs = 30000;
   const deadline = Date.now() + timeoutMs;
@@ -41,13 +53,33 @@ async function acquireToken(messaging: ReturnType<typeof getMessaging>): Promise
     }, timeoutMs);
   });
 
+  async function association(): Promise<number | null> {
+    const proof = await NativeModules.SmokeMessaging.registration();
+    checkDeadline();
+    if (proof?.state === 'pending') return null;
+    if (proof?.state === 'failed') throw new Error('apns_registration_failed');
+    if (
+      proof?.state !== 'sandbox' ||
+      !Number.isSafeInteger(proof.generation) ||
+      proof.generation < 1
+    )
+      throw new Error('apns_unverified');
+    return proof.generation;
+  }
+
   async function request() {
     // This app auto-registers at didFinish. RNFB 21 has no APNs-ready event and a
     // second registerDeviceForRemoteMessages can lose its callback to a prior timer.
     // Read Firebase's APNs bytes under one deadline, including the registered-but-nil gap.
     let apns: string | null = null;
+    let generation: number | null = null;
     while (!apns) {
       checkDeadline();
+      generation = await association();
+      if (generation === null) {
+        await new Promise<void>(resolve => setTimeout(resolve, 200));
+        continue;
+      }
       try {
         apns = await getAPNSToken(messaging);
         phase = 'apns';
@@ -58,12 +90,16 @@ async function acquireToken(messaging: ReturnType<typeof getMessaging>): Promise
       checkDeadline();
       if (!apns) await new Promise<void>(resolve => setTimeout(resolve, 200));
     }
+    if (generation !== (await association())) throw new Error('apns_changed');
+    checkDeadline();
     phase = 'fcm';
     latest = undefined;
     const token = await getToken(messaging);
     checkDeadline();
     if (typeof token !== 'string' || !token) throw new Error('token_missing');
     if (apns !== (await getAPNSToken(messaging))) throw new Error('apns_changed');
+    checkDeadline();
+    if (generation !== (await association())) throw new Error('apns_changed');
     checkDeadline();
     if (latest !== undefined && latest !== token) throw new Error('fcm_changed');
     return token;

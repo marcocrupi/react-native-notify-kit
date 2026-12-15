@@ -6,7 +6,6 @@ import {
   getAPNSToken,
   deleteToken,
   getToken,
-  setAutoInitEnabled,
 } from '@react-native-firebase/messaging/lib/modular';
 
 const CONFIG = __QUALIFICATION_CONFIG__;
@@ -41,7 +40,8 @@ async function execute(command) {
   try {
     const messaging = getMessaging();
     if (command.action === 'readiness') {
-      const settings = await notifee.requestPermission();
+      if (messaging.isAutoInitEnabled !== false) throw new Error('AUTO_INIT_UNVERIFIED');
+      const settings = await notifee.getNotificationSettings();
       const deadline = Date.now() + 20000;
       let apns = null;
       while (Date.now() < deadline) {
@@ -56,6 +56,7 @@ async function execute(command) {
       if (!apns) throw new Error('APNS_TOKEN_UNAVAILABLE');
       result = { apnsPresent: true, apnsBytes: apns.length / 2, settings };
     } else if (command.action === 'regenerate') {
+      if (messaging.isAutoInitEnabled !== false) throw new Error('AUTO_INIT_UNVERIFIED');
       const apns = await getAPNSToken(messaging);
       if (!apns) throw new Error('APNS_TOKEN_UNAVAILABLE');
       await post('/event', { commandId: command.id, kind: 'delete-started' });
@@ -71,12 +72,13 @@ async function execute(command) {
       result = {
         apnsPresent: true,
         tokenPresent: Boolean(token),
+        autoInitEnabled: messaging.isAutoInitEnabled,
         generationCompletedAt: new Date().toISOString(),
       };
     } else if (command.action === 'read') {
       result = await snapshot();
     } else if (command.action === 'restore-settings') {
-      await setAutoInitEnabled(messaging, CONFIG.standardAutoInitEnabled);
+      // The diagnostic plist is temporary. Never persist an override in the shared installation.
       result = { autoInitEnabled: messaging.isAutoInitEnabled };
     } else {
       throw new Error('UNSUPPORTED_QUALIFICATION_COMMAND');

@@ -17,6 +17,7 @@ import {
 import { Alert, AppRegistry, DeviceEventEmitter, Platform } from 'react-native';
 import notifee, { EventType } from 'react-native-notify-kit';
 import App from './App';
+import { listenForSmokeFetches } from './smokeFetch';
 import { name as appName } from './app.json';
 import { logSmokeEvent } from './smokeAutomation';
 import { issue82Harness } from './issue82DataSyncBudgetHarness';
@@ -114,16 +115,20 @@ notifee.setFcmConfig({
 });
 
 // F4 HARDWARE E2E: background FCM handler using handleFcmMessage
-const messagingInstance = getMessaging();
-setBackgroundMessageHandler(messagingInstance, async remoteMessage => {
-  console.log('[BGHandler] received:', JSON.stringify(remoteMessage.data ?? {}));
-  try {
-    const result = await notifee.handleFcmMessage(remoteMessage);
-    console.log('[BGHandler] handleFcmMessage result:', result);
-    return result;
-  } catch (e) {
-    console.error('[BGHandler] handleFcmMessage error:', e);
-  }
-});
+if (Platform.OS === 'ios') {
+  listenForSmokeFetches().catch(() => console.error('Smoke fetch bridge unavailable'));
+} else {
+  const messagingInstance = getMessaging();
+  setBackgroundMessageHandler(messagingInstance, async remoteMessage => {
+    console.log('[BGHandler] received:', JSON.stringify(remoteMessage.data ?? {}));
+    try {
+      const result = await notifee.handleFcmMessage(remoteMessage);
+      console.log('[BGHandler] handleFcmMessage result:', result);
+      return result;
+    } catch (e) {
+      console.error('[BGHandler] handleFcmMessage error:', e);
+    }
+  });
+}
 
 AppRegistry.registerComponent(appName, () => App);

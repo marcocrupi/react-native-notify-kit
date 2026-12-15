@@ -406,6 +406,25 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
   }
   if (!debugBundle.test(source))
     fail('QUALIFICATION_CONFIGURATION', 'Smoke debug bundle selection changed.');
+  // The driver has its own initial association and callbacks. Replace only
+  // the exact reviewed pilot implementation, preserving legacy B03 inputs.
+  const registration = `  func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    SmokeAPNs.shared.register(deviceToken, development: SmokeAPNs.supported)
+  }
+
+  func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    SmokeAPNs.shared.fail()
+  }
+
+`;
+  const explicit = source.includes(registration);
+  if (explicit) source = source.replace(registration, '');
+  if (
+    /didRegisterForRemoteNotificationsWithDeviceToken|didFailToRegisterForRemoteNotificationsWithError|SmokeAPNs/.test(
+      source,
+    )
+  )
+    fail('QUALIFICATION_CONFIGURATION', 'Unknown or duplicate registration owner.');
   const manual = mode === 'signed-entitlement';
   const type = expected === 'sandbox' ? 'sandbox' : 'prod';
   const callback = `
@@ -440,8 +459,14 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
     qualificationDeliveryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] notifications in
         let receipts: [[String: Any]] = notifications.compactMap { notification in
-          guard let messageId = notification.request.content.userInfo["gcm.message_id"] as? String else { return nil }
-          return ["messageId": messageId, "requestId": notification.request.identifier, "title": notification.request.content.title]
+          guard notification.request.trigger is UNPushNotificationTrigger,
+                let messageId = notification.request.content.userInfo["gcm.message_id"] as? String,
+                let raw = notification.request.content.userInfo["notifee_data"] as? String,
+                let data = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+                let correlationId = data["correlationId"] as? String,
+                let notificationId = data["smokeNotificationId"] as? String else { return nil }
+          return ["messageId": messageId, "remote": true, "correlationId": correlationId,
+                  "notificationId": notificationId, "title": notification.request.content.title]
         }
         DispatchQueue.main.async { [weak self] in
           // A read started before resignation may finish after the next activation.
@@ -496,10 +521,15 @@ function patchAppDelegate(source, { runId, callbackURL, callbackSecret, mode, ex
   }
 `;
   return source
-    .replace(firebase, 'import FirebaseCore\nimport FirebaseMessaging\nimport CryptoKit')
+    .replace(
+      firebase,
+      source.includes('import FirebaseMessaging')
+        ? 'import FirebaseCore\nimport CryptoKit'
+        : 'import FirebaseCore\nimport FirebaseMessaging\nimport CryptoKit',
+    )
     .replace(
       configure,
-      `${configure}\n    qualificationObserveActivity()\n    Messaging.messaging().isAutoInitEnabled = false${manual ? '\n    application.registerForRemoteNotifications()' : ''}`,
+      `${configure}\n    qualificationObserveActivity()${manual && !explicit ? '\n    application.registerForRemoteNotifications()' : ''}`,
     )
     .replace(debugBundle, '    Bundle.main.url(forResource: "main", withExtension: "jsbundle")')
     .replace(

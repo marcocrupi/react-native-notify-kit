@@ -5,6 +5,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
+const { observeAttempt } = require('./lib/fcm-attempt');
 const { runBounded } = require('./lib/ios-fcm-process');
 const {
   QualificationError,
@@ -793,7 +794,12 @@ async function writeNativeDriver(workspace, config) {
     'Connect to the temporary iOS FCM qualification controller.',
   ]);
   if (config.mode === 'signed-entitlement')
-    await edit(['-insert', 'FirebaseAppDelegateProxyEnabled', '-bool', 'NO']);
+    await edit([
+      source.includes('SmokeAPNs.shared.register(') ? '-replace' : '-insert',
+      'FirebaseAppDelegateProxyEnabled',
+      '-bool',
+      'NO',
+    ]);
   copyOwnedFile(activeRun.runtime.owner, stagedInfo, info);
 }
 
@@ -889,6 +895,30 @@ async function devicectl(args, device, output, label) {
   return data;
 }
 
+// Match the original evidence in memory only. Even fixture log lines may
+// contain a different notification's content or a system-generated identifier.
+function logObservation(line) {
+  const signals = [
+    'launch',
+    'spawn',
+    'pid',
+    'request',
+    'extension',
+    'running-active',
+    'didReceive',
+    'contentHandler',
+    'unrecognized selector',
+    'uncaught exception',
+    'fatal',
+    'exception',
+  ];
+  return JSON.stringify({
+    at: line.slice(0, 24),
+    source: /NotifyKitNSE/i.test(line) ? 'NSE' : 'HOST',
+    signals: signals.filter(signal => line.toLowerCase().includes(signal.toLowerCase())),
+  });
+}
+
 function startDeviceLog(device, output, secrets) {
   assertWorking();
   const lines = [];
@@ -909,7 +939,7 @@ function startDeviceLog(device, output, secrets) {
         continue;
       const safe = now() + ' ' + redact(line, secrets());
       lines.push(safe);
-      stream.write(safe + '\n');
+      stream.write(logObservation(safe) + '\n');
     }
   };
   const settled = executeOwned('idevicesyslog', ['-u', device, '--no-colors'], {
@@ -1072,8 +1102,10 @@ function registerDeviceCleanup(resources, summary, callback, initial) {
         fail('QUALIFICATION_CLEANUP_REFUSED', 'Cleanup driver launch has no owned PID.');
     }
     const settings = await driverCommand(callback.context, 'restore-settings');
-    if (settings.autoInitEnabled !== (pilot.artifact.autoInitPlist !== false))
-      fail('QUALIFICATION_CLEANUP_REFUSED', 'Standard fixture auto-init restoration is unproven.');
+    // Only the driver's plist changes. A persistent true has priority over the
+    // plist and must block qualification. Never synthesize a user setting.
+    if (settings.autoInitEnabled !== false)
+      fail('QUALIFICATION_CLEANUP_REFUSED', 'Diagnostic auto-init is not confirmed disabled.');
     summary.standardAutoInitRestore = 'PASS';
   });
   resources.actions.set('reinstall-pilot', async () => {
@@ -1369,7 +1401,6 @@ async function run(options) {
       runId,
       callbackURL,
       callbackSecret: secret,
-      standardAutoInitEnabled: summary.pilotArtifact.autoInitPlist !== false,
     });
     await writeNativeDriver(workspace, {
       runId,
@@ -1443,7 +1474,10 @@ async function run(options) {
     summary.readiness = redact(readiness);
     if (!session.evidence().apns)
       fail('APNS_TOKEN_UNAVAILABLE', 'Native APNs association readiness evidence is missing.');
-    await driverCommand(callback.context, 'regenerate');
+    const registrationPid = currentPID;
+    const generation = await driverCommand(callback.context, 'regenerate');
+    const { apns, fcm } = session.evidence();
+    summary.transport = [];
     save();
     const { sendScenario } = require(path.join(workspace, 'scripts/send-test-fcm.js'));
     let windowStart = 0;
@@ -1475,6 +1509,20 @@ async function run(options) {
         serviceAccountPath: path.join(REPO, 'firebase-notifykittest.json'),
         qualification: {
           ...request.qualification,
+          registration: {
+            buildSHA256: artifact.sha256,
+            registrationPid,
+            installationSHA256: digest(installedURL),
+            installationKind: 'APP_LOCATION',
+            expected,
+            // Compiled interceptor type alone cannot prove effective association.
+            observed: apns.evidenceKind === 'controlled-initial' ? apns.environment : undefined,
+            apnsSHA256: apns.apnsSHA256,
+            registeredAt: apns.timestamp,
+            generatedAt: fcm.generationCompletedAt,
+            autoInit: generation.autoInitEnabled,
+          },
+          recordAttempt: receipt => summary.transport.push(receipt),
           log: value => note(value),
           authorizeSend: () => {
             assertIdentity(initial);
@@ -1542,23 +1590,55 @@ async function run(options) {
           'CANDIDATE_LIBRARY_FAILURE',
           'Real installed NSE evidence reports a candidate runtime exception.',
         );
+      const remote = nativeReceipt?.remote === true;
+      const bound = Boolean(
+        match &&
+        remote &&
+        nativeReceipt.correlationId === result.correlationId &&
+        nativeReceipt.notificationId === result.notificationId,
+      );
+      const titleMatch = Boolean(nativeReceipt && nativeReceipt.title === result.expectedTitle);
       writeOwnedFile(
         resources.outputOwner,
         path.join(reportDir, result.correlationId + '-readback.json'),
-        JSON.stringify(redact({ ...readback, nativeReceipt }), null, 2) + '\n',
+        JSON.stringify(
+          {
+            at: now(),
+            attemptId: result.transport.id,
+            displayedMatch: Boolean(match),
+            nativeMessageMatch: Boolean(nativeReceipt),
+            bound,
+            titleMatch,
+            remote,
+          },
+          null,
+          2,
+        ) + '\n',
       );
       writeOwnedFile(
         resources.outputOwner,
         path.join(reportDir, result.correlationId + '-nse.log'),
-        nseLines.join('\n') + '\n',
+        nseLines.map(logObservation).join('\n') + '\n',
       );
+      if (bound && titleMatch) {
+        const index = summary.transport.findIndex(row => row.id === result.transport.id);
+        summary.transport[index] = observeAttempt(summary.transport[index], {
+          correlationId: nativeReceipt.correlationId,
+          messageId: nativeReceipt.messageId,
+          pid: currentPID,
+          stage: 'un',
+          timestamp: readback.timestamp,
+        });
+      }
       return {
-        received: Boolean(match && nativeReceipt),
-        remote: match?.remote,
+        received: bound,
+        remote,
         nseExecuted:
           nseLines.length > 0 && (installedNseProcesses.length > 0 || installedNseLines.length > 0),
-        contentProcessed: nativeReceipt?.title === result.expectedTitle,
-        installedNseProcesses,
+        contentProcessed: titleMatch,
+        installedNsePids: installedNseProcesses
+          .map(item => item.processIdentifier)
+          .filter(Number.isInteger),
         readbackFile: result.correlationId + '-readback.json',
         nseEvidenceFile: result.correlationId + '-nse.log',
       };
