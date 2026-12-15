@@ -12,7 +12,7 @@ the notification or as a thumbnail on the notification itself.
 
 When a notification is collapsed, a thumbnail will be shown in the notification, unless `thumbnailHidden` is set to true.
 
-Only a single media file can be shown on the notification, if you provide many then the first attachment that can be successfully resolved will be displayed.
+For local notifications, Notify Kit keeps successfully resolved attachments. The Notification Service Extension (NSE) tries only the first entry in `ios.attachments`. iOS controls which media appear.
 
 To add attachments, provide an `attachments` array to the `ios` object:
 
@@ -48,6 +48,8 @@ notifee.displayNotification({
 ```
 
 Audio, image and video files are supported.
+
+For downloaded attachments and communication avatars, Notify Kit skips the affected media if the final HTTP response is outside 200–299 or the downloaded file is missing or empty. The notification can still display its text. A 2xx response alone does not guarantee that the media can be used.
 
 For React Native image resources passed as `attachments[].url`, `Image.resolveAssetSource()` must return a string URI containing at least one non-whitespace character. Missing or invalid results, including empty or whitespace-only URIs, reject the notification before native dispatch rather than skipping that attachment. Meaningful resolved URIs are preserved exactly, without trimming or normalization. Direct string URLs keep their existing behavior; this check is not full URL syntax validation.
 

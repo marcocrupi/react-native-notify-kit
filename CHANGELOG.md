@@ -9,13 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **iOS**: Notification Service Extensions can install NotifyKit through Swift Package Manager. The repository's root `Package.swift` exposes one product, `RNNotifeeCore`, resolved from the exact release tag that matches the npm version. The setup is manual: the app target stays on CocoaPods, `init-nse` and the Expo config plugin still generate CocoaPods extensions, and React Native's Swift Package Manager mode for the app target is not supported. Tags up to `v10.10.3` have no manifest. ([#103](https://github.com/marcocrupi/react-native-notify-kit/issues/103))
+- **iOS**: Notification Service Extensions can install NotifyKit through Swift Package Manager. The repository's root `Package.swift` exposes one product, `RNNotifeeCore`, resolved from the exact release tag that matches the npm version. The setup is manual: the app target stays on CocoaPods, `init-nse` and the Expo config plugin still generate CocoaPods extensions, and React Native's Swift Package Manager mode for the app target is not supported. Tags up to `v10.10.3` have no manifest. Thanks to [@yasharAyari](https://github.com/yasharAyari) for the initial implementation in [#104](https://github.com/marcocrupi/react-native-notify-kit/pull/104) ([#103](https://github.com/marcocrupi/react-native-notify-kit/issues/103)).
 
 ### Fixed
 
 - **iOS**: A successful immediate `displayNotification()` now emits one `DELIVERED` event during cold start, even when iOS also calls the presentation delegate. Separate calls with the same ID still emit separate events.
 - **iOS**: `getInitialNotification()` now resolves to `null` when no interaction is available or after it has been consumed. Concurrent callers each receive a result, with the interaction returned only once.
-- **iOS smoke app**: The app now starts with a single UIKit scene on iOS 27 and handles cold and warm deep links. The FCM qualification driver resumes delivery checks when the app becomes active.
 - **iOS**: Bare `init-nse` now generates a separate CocoaPods target so static-library builds link `NotifeeExtensionHelper`. It preserves global linkage and mirrors supported local framework modes. Existing nested extensions need a [manual Podfile migration](docs/fcm-mode.mdx#migrate-an-existing-bare-cocoapods-extension). `--force` refuses these targets before overwriting files.
 - **iOS**: Notifications now omit attachments and communication avatars when the final HTTP response is outside 200–299, the downloaded file is missing or empty, or the media cannot be attached. Other valid media and notification text are preserved.
 

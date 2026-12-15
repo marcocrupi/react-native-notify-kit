@@ -342,8 +342,8 @@ export interface Module {
    * View the [App open events](/react-native/events#app-open-events) documentation for more
    * information and example usage.
    *
-   * Deprecated for iOS in favour of `onForegroundEvent` - you can still use this method on iOS
-   * but you will also receive a `onForegroundEvent`
+   * Deprecated on iOS in favour of event handlers. Reading the interaction does not consume
+   * the separate event. Register both `onForegroundEvent` and `onBackgroundEvent`.
    */
   getInitialNotification(): Promise<InitialNotification | null>;
 

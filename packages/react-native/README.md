@@ -176,7 +176,8 @@ useEffect(() => {
 >
 > - Tap a notification while the app is **active in foreground** → `onForegroundEvent` receives `PRESS`.
 > - In the 10.10.2 pilot with RN 0.88.1, a notification tap with the iOS app still running in the background produced a background `PRESS`. A tap that relaunched a process-dead app produced a foreground `PRESS`, and the expected cold background route failed. [Pilot results](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support#react-native-088-validation)
-> - Foreground delivery of a Notifee-owned notification → `onForegroundEvent` receives `DELIVERED`.
+> - Each successful immediate `displayNotification()` emits one `DELIVERED`, even when you reuse an ID. The bridge sends it to `onForegroundEvent` when active and to `onBackgroundEvent` otherwise, including during inactive startup.
+> - On iOS, `getInitialNotification()` returns the available interaction once and resolves to `null` when empty or already consumed. The separate `PRESS` event can arrive before or after the promise resolves.
 >
 > Register **both** handlers if you need to react to taps in every app state.
 
@@ -218,7 +219,7 @@ for complete details.
 
 ## Notifee FCM Mode (NEW in 10.0.0, Expo CNG in 10.4.0)
 
-**Use `react-native-notify-kit` as the sole FCM display layer on both Android and iOS**: one developer API, no duplicate notifications on Android, no silent-push drops on iOS. Ship a server SDK payload, let the client handle it in one line, and set up the iOS Notification Service Extension with the Expo config plugin or, for bare React Native, the `init-nse` CLI. On Android, FCM Mode remains data-only: RNFirebase receives the message and calls `notifee.handleFcmMessage`.
+**Use `react-native-notify-kit` as the sole FCM display layer on both Android and iOS** with data messages on Android and alert pushes on iOS. Ship a server SDK payload, let the client handle it in one line, and set up the iOS Notification Service Extension with the Expo config plugin or, for bare React Native, the `init-nse` CLI. On Android, FCM Mode remains data-only: RNFirebase receives the message and calls `notifee.handleFcmMessage`.
 
 ```bash
 # server: build the payload
@@ -232,7 +233,7 @@ await notifee.handleFcmMessage(remoteMessage);
 npx react-native-notify-kit init-nse && cd ios && pod install
 ```
 
-Need to inspect or patch a reconstructed notification before display—for example, to apply your own Android BigPicture image? Use `notifee.buildFcmNotification(remoteMessage)`, modify the returned notification, then call `displayNotification()` yourself. Do not also call `handleFcmMessage` for that message. See the [FCM Mode guide](docs/fcm-mode.mdx) for the complete build-only flow and iOS display-policy considerations.
+Need to inspect or patch a reconstructed notification before display—for example, to apply your own Android BigPicture image? Use `notifee.buildFcmNotification(remoteMessage)`, modify the returned notification, then call `displayNotification()` yourself. Do not also call `handleFcmMessage` for that message. See the [FCM Mode guide](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode) for the complete build-only flow and iOS display-policy considerations.
 
 ### Expo CNG / development builds
 
@@ -335,7 +336,7 @@ export default {
 
 The plugin does not configure Firebase, does not add `USE_EXACT_ALARM`, does not add `USE_FULL_SCREEN_INTENT`, and does not choose a foreground service type by default.
 
-See the full guide: **[docs/fcm-mode.mdx](docs/fcm-mode.mdx)** — covers architecture, server SDK reference, client API, NSE setup, payload schema, migration, troubleshooting, and known limitations.
+See the full guide: **[docs/fcm-mode.mdx](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode)** — covers architecture, server SDK reference, client API, NSE setup, payload schema, migration, troubleshooting, and known limitations.
 
 ## Push Notifications (Firebase)
 
@@ -343,7 +344,7 @@ This library handles notification **display and management**. For receiving push
 
 Firebase setup remains the consumer app's responsibility. The NotifyKit Expo config plugin does not install or configure Firebase, does not copy `google-services.json`, and does not patch Gradle for Firebase.
 
-> **New in 10.0.0:** for a turnkey FCM integration that handles both platforms (no duplicate on Android, APNs-reliable on iOS), use **[Notifee FCM Mode](docs/fcm-mode.mdx)** instead of the manual pattern below. The sections that follow still apply for basic Firebase setup (google-services plugin, permissions, APNs capability).
+> **New in 10.0.0:** for a turnkey FCM integration that handles both platforms (data-only on Android, APNs alerts on iOS), use **[Notifee FCM Mode](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode)** instead of the manual pattern below. The sections that follow still apply for basic Firebase setup (google-services plugin, permissions, APNs capability).
 
 ### Android setup
 
@@ -434,7 +435,7 @@ Run Expo prebuild or an EAS development build after adding the plugin. The plugi
 
 ### Bare React Native automated setup
 
-From your project root, with `react-native-notify-kit` installed:
+For a new bare CocoaPods extension, run this from your project root with `react-native-notify-kit` installed. `init-nse` requires an existing Podfile and Ruby with Ripper, even for `--dry-run`.
 
 ```bash
 npx react-native-notify-kit init-nse
@@ -445,11 +446,11 @@ The CLI creates a Swift extension (`NotifyKitNSE` by default) and wires its buil
 
 In a bare CocoaPods project the app and extension are **separate top-level targets**. The extension declares `RNNotifeeCore` directly. With `$NotifeeExtension = true` before autolinking, the app receives the same core through `RNNotifee`. Each process needs one core and helper. Keep React Native in the app. `$NotifeeCoreFromSources` is a separate development configuration.
 
-Global `use_frameworks!` applies to both targets, including the React Native template's conditional `USE_FRAMEWORKS` at each `pod install`. With no directive, both use static libraries. For a host-local directive, the CLI mirrors an unconditional literal mode (static or dynamic frameworks, including bare `use_frameworks!` for dynamic). Ruby with Ripper is required. Multiple hosts, `abstract_target`, ambiguous local linkage and conflicting or late flags require manual setup. See the [CLI reference](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#cli-reference).
+Global `use_frameworks!` applies to both targets, including the React Native template's conditional `USE_FRAMEWORKS` at each `pod install`. With no directive, both use static libraries. For a host-local directive, the CLI mirrors an unconditional literal mode (static or dynamic frameworks, including bare `use_frameworks!` for dynamic). Multiple hosts, `abstract_target`, ambiguous local linkage and conflicting or late flags require manual setup. See the [CLI reference](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#cli-reference).
 
 #### Existing bare CocoaPods extensions
 
-Back up the iOS project, Podfile, lockfile and extension files. Work on a copy. If the NSE is nested, move its **whole block** outside the app, remove `inherit! :search_paths` and explicitly preserve any local linkage, settings, paths and dependencies it needs. Keep the early flag, hooks, service code, plist, entitlements and Xcode relationship. `--force` overwrites templates on supported setups and refuses nested targets. It cannot migrate them.
+Back up the iOS project, Podfile, lockfile and extension files. Work on a copy. If the NSE is nested, move its **whole block** outside the app, remove `inherit! :search_paths` and explicitly preserve any local linkage, settings, paths and dependencies it needs. Set `$NotifeeExtension = true` once before requires and autolinking. Preserve hooks, service code, plist, entitlements and the Xcode relationship. `--force` overwrites templates on supported setups and refuses nested targets. It cannot migrate them.
 
 Run `pod install` and build the workspace in Debug and Release. Check the extension link includes `RNNotifeeCore` and the app contains one `PlugIns/NotifyKitNSE.appex`. Review the diff before adopting it. If verification fails, restore the backup and reinstall pods. See the [migration checklist](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#migrate-an-existing-bare-cocoapods-extension).
 
@@ -505,12 +506,12 @@ Bare React Native apps can install the Notification Service Extension through Sw
 
 - The app target keeps using CocoaPods. NotifyKit does not support React Native's Swift Package Manager mode for the app target. React Native 0.88 and 0.89 do not autolink NotifyKit in that mode: they need a manifest generated with `npx react-native spm scaffold`.
 - `init-nse` and the Expo config plugin only create CocoaPods extensions.
-- Swift Package Manager can only resolve release tags that contain `Package.swift`. Tags up to `v10.10.3` do not; the CHANGELOG lists the first release with Swift Package Manager support for extensions.
+- The first planned version is `10.11.0`. Use this setup only once both the npm version and its matching Git tag containing the root `Package.swift` are available. Tags through `v10.10.3` have no manifest. The npm package itself excludes the SwiftPM manifest and module maps.
 - Each process must contain one NotifyKit core. The app gets it from the `RNNotifee` pod and the extension from the `RNNotifeeCore` package product. Never link `RNNotifeeCore` to the app target, and do not also install the `RNNotifeeCore` pod in the extension. Leave `$NotifeeExtension` unset: it makes CocoaPods build an `RNNotifeeCore` pod for the app, with the same module name as the package product.
 
 To set it up:
 
-1. Requirements: Xcode 15 or later, and an extension deployment target of iOS 15.1 or later.
+1. The package requires Swift tools 5.9 (Xcode 15 or later) and iOS 15.1 or later. Follow any higher requirements of your React Native app.
 2. In Xcode, choose **File > Add Package Dependencies…** and enter `https://github.com/marcocrupi/react-native-notify-kit`. Set the dependency rule to **Exact Version** with the installed version of `react-native-notify-kit` (see `node_modules/react-native-notify-kit/package.json`). Version `X.Y.Z` on npm is tag `vX.Y.Z`. Pin the same exact version in `package.json`, without `^` or `~`, so that an install cannot move the app to another version.
 3. Add the `RNNotifeeCore` product to the extension target only.
 4. Call the helper from the extension:
@@ -564,13 +565,13 @@ await admin.messaging().send(message);
 
 `options.ttl` is expressed in seconds. Pass the message directly to Firebase Admin without an adapter or a manual unit conversion.
 
-Full reference: [docs/fcm-mode.mdx#server-sdk-reference](docs/fcm-mode.mdx#server-sdk-reference) (types, validation rules, payload shape, FCM 4 KB limit).
+Full reference: [docs/fcm-mode.mdx#server-sdk-reference](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#server-sdk-reference) (types, validation rules, payload shape, FCM 4 KB limit).
 
 ## CLI Tools
 
 The library ships a small CLI at `npx react-native-notify-kit`. Currently one command is available:
 
-- `npx react-native-notify-kit init-nse` — scaffolds an iOS Notification Service Extension (Swift), patches the Podfile, and wires `.pbxproj`. See [docs/fcm-mode.mdx#ios-nse-setup](docs/fcm-mode.mdx#ios-nse-setup) for options.
+- `npx react-native-notify-kit init-nse` — scaffolds an iOS Notification Service Extension (Swift), patches the Podfile, and wires `.pbxproj`. See [iOS NSE setup](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#ios-nse-setup) for options.
 
 Expo CNG users should use the config plugin for NSE setup instead of the CLI.
 
@@ -710,7 +711,7 @@ In addition to bug fixes, the fork makes a few opinionated default changes vs `@
 
 - **Foreground service notifications use `FOREGROUND_SERVICE_IMMEDIATE` by default** (since 9.4.0 — **BREAKING vs upstream**). Upstream Notifee never called `setForegroundServiceBehavior()`, causing Android 12+ to defer foreground service notification display by up to 10 seconds unless the notification qualified for a system exemption. The fork now sets `FOREGROUND_SERVICE_IMMEDIATE` by default when `asForegroundService: true`, eliminating the delay. Opt out per-notification with `foregroundServiceBehavior: AndroidForegroundServiceBehavior.DEFERRED`. Additionally, the library now pre-loads critical foreground service classes and Binder proxies on a background thread during app startup (`InitProvider.onCreate`), reducing first-display cold-start latency by ~50–100 ms. Opt out of the warmup via `<meta-data android:name="notifee_init_warmup_enabled" android:value="false" />` in your app's `AndroidManifest.xml`.
 
-- **iOS `EventType.DELIVERED` now emitted for all foreground notifications** (since 9.3.0 — **BREAKING vs upstream**). Upstream Notifee had a guard in `willPresentNotification:` that suppressed DELIVERED for notifications created via `displayNotification()` (immediate display), emitting it only for trigger notifications. Android always emitted DELIVERED in both cases. The fork removes the guard so iOS matches Android. If you registered `onForegroundEvent` listeners that did heavy work on DELIVERED assuming the event would only fire for trigger notifications, audit them — you may now receive an event per `displayNotification()` call while in foreground. **Known limitation**: trigger notifications that fire while the app is in background or killed still do not emit DELIVERED on iOS — this is a platform limitation (`willPresentNotification:` is only invoked in foreground, and iOS provides no delegate callback for background-delivered triggers). If you need delivery confirmation for background trigger notifications on iOS, check the notification's presence via `getDisplayedNotifications()` after the app returns to foreground.
+- **iOS foreground `EventType.DELIVERED`** (since 9.3.0 — **BREAKING vs upstream**). Listeners that only expect scheduled notifications should also handle immediate displays. Each successful immediate request emits once. The presentation delegate still emits for foreground triggers and NotifyKit pushes. Triggers that fire while the app is in the background or closed do not emit `DELIVERED` on iOS. Use `getDisplayedNotifications()` to check what remains on return to the foreground.
 
 - **Failed `smallIcon` resolution falls back to the app launcher icon instead of failing the notification** (since 10.1.0). Previously, when the string in `android.smallIcon` did not resolve to a valid resource ID at runtime (asset only in `src/debug/res/`, R8 resource shrinking, naming mismatch), the library logged the failure at DEBUG level — invisible in release logcat — and skipped `setSmallIcon()`, causing `NotificationCompat.Builder.build()` to throw `IllegalArgumentException`. The library now resolves to the app's launcher icon as a fallback and logs a warning with the original icon name and likely causes. See the [Troubleshooting section](#small-icon-not-showing-in-android-release-builds-falls-back-to-launcher-icon) for diagnosis tips.
 
@@ -1104,9 +1105,9 @@ Reference: [invertase/notifee#927](https://github.com/invertase/notifee/issues/9
 
 `react-native-notify-kit` hooks into `UNUserNotificationCenterDelegate` on iOS to display notifications and dispatch tap/delivery events to JS. It does **not** hook into `application:didReceiveRemoteNotification:fetchCompletionHandler:` — the iOS entry point for silent pushes (`content-available: 1` with no visible alert) and background fetch. Those paths belong to [`@react-native-firebase/messaging`](https://rnfirebase.io/messaging/usage) via `setBackgroundMessageHandler`.
 
-If a silent push arrives while the app is killed and its only job is to trigger JS code (no notification displayed), subject to iOS's background budget it is handled entirely by Firebase's path — `notifee.onBackgroundEvent` will not fire, by design. If the silent push's JS handler then calls `notifee.displayNotification()`, the subsequent user tap on the displayed notification does flow through Notifee and fires `onBackgroundEvent` normally.
+If a silent push arrives while the app is killed and its only job is to trigger JS code (no notification displayed), subject to iOS's background budget it is handled entirely by Firebase's path — `notifee.onBackgroundEvent` will not fire, by design. If the silent push's JS handler then calls `notifee.displayNotification()`, the subsequent tap on that notification goes through NotifyKit. Register both foreground and background handlers.
 
-Relates to upstream [invertase/notifee#597](https://github.com/invertase/notifee/issues/597) for apps with slow startup. For remote notifications that should fire `onBackgroundEvent` reliably on iOS, use [FCM Mode](docs/fcm-mode.mdx) — see also the note on [#1133](https://github.com/invertase/notifee/issues/1133) in the FCM Mode guide.
+Relates to upstream [invertase/notifee#597](https://github.com/invertase/notifee/issues/597) for apps with slow startup. For iOS push interactions, see [FCM Mode](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode) — see also the note on [#1133](https://github.com/invertase/notifee/issues/1133) in the FCM Mode guide.
 
 #### `Could not resolve app.notifee:core:+` — does not apply to this fork
 

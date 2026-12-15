@@ -118,12 +118,12 @@ export interface Notification {
  *
  * View the [App open events](/react-native/events#app-open-events) documentation to learn more.
  *
- * This interface is returned from [`getInitialNotification`](/react-native/reference/getinitialnotification) when
- * an initial notification is available.
+ * This interface is returned from `getInitialNotification()` when an initial interaction
+ * is available.
  *
- * Deprecated for iOS in favour of `onForegroundEvent`
+ * Deprecated on iOS in favour of `onForegroundEvent` and `onBackgroundEvent`.
  *
- * @platform android
+ * @platform android, ios
  */
 export interface InitialNotification {
   /**

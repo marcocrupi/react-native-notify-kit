@@ -82,13 +82,14 @@ npx react-native run-android
 
 If you plan to use FCM with remote push, you'll also want a Notification Service Extension (NSE) on iOS so rich payloads (attachments, interruption level, custom actions) render correctly when the app is in the background or killed.
 
-The library ships a CLI command that scaffolds the target for you:
+For a new extension in a bare CocoaPods project, run these commands from the project root. For Expo CNG, use the [config plugin](/fcm-mode#expo-cng-setup).
 
 ```bash
 npx react-native-notify-kit init-nse
+cd ios && pod install
 ```
 
-This patches your `.pbxproj` and `Podfile` automatically and generates a `NotifyKitNSE` target using `NotifeeExtensionHelper` for push enrichment. See [FCM Mode](/fcm-mode) for the full setup and server payload details.
+This patches your `.pbxproj` and `Podfile` automatically and generates a `NotifyKitNSE` target using `NotifeeExtensionHelper` for push enrichment. If the extension already exists, [review the Podfile migration](/fcm-mode#migrate-an-existing-bare-cocoapods-extension) first. `--force` can overwrite service files and cannot migrate a nested target.
 
 To install the extension with Swift Package Manager instead of CocoaPods (a manual setup; the app target stays on CocoaPods), see [Remote notification support](/react-native/ios/remote-notification-support#alternative-swift-package-manager).
 

@@ -12,9 +12,9 @@ description: Integrate Firebase Cloud Messaging and display notifications with r
 FCM has two payload shapes and each has a problem:
 
 - **`notification` payload**: the FCM SDK auto-displays on Android. If you also call `displayNotification` from your background handler you get two tray entries, and custom `data` is routed only to the tap `PendingIntent` so the library's query APIs can't see it.
-- **`data`-only payload**: clean on Android, but iOS treats these as silent pushes and drops 30–60% on real devices.
+- **`data`-only payload**: iOS treats these as silent pushes and may delay or drop them.
 
-FCM Mode picks the right payload per platform (data-only on Android, alert + `mutable-content: 1` on iOS) but hides the asymmetry behind a single developer API. A Notification Service Extension on iOS reads the shared `notifee_options` blob and reshapes the notification so you keep full display control while getting APNs reliability.
+FCM Mode picks the right payload per platform (data-only on Android, alert + `mutable-content: 1` on iOS) but hides the asymmetry behind a single developer API. A Notification Service Extension on iOS reads the shared `notifee_options` blob and reshapes the notification before iOS presents it. Delivery and extension execution depend on iOS.
 
 See [FCM Mode](/fcm-mode) for the full architecture, payload schema, migration guide, and troubleshooting.
 
@@ -106,15 +106,15 @@ export default function App() {
 
 ### 3. iOS client: scaffold the Notification Service Extension
 
-From your project root:
+Use the [config plugin](/fcm-mode#expo-cng-setup) for Expo CNG. For an existing bare extension, [review the migration steps](/fcm-mode#migrate-an-existing-bare-cocoapods-extension) before making changes. For a new bare CocoaPods extension, run this from your project root:
 
 ```bash
 npx react-native-notify-kit init-nse
 ```
 
-The CLI patches `.pbxproj` and `Podfile` automatically and generates a `NotifyKitNSE` target using `NotifeeExtensionHelper`. Supports `--dry-run`, `--force`, `--target-name`, `--ios-path`, and `--bundle-suffix` options. Rerun `pod install` and rebuild.
+The CLI patches `.pbxproj` and `Podfile` and generates a `NotifyKitNSE` target using `NotifeeExtensionHelper`. Rerun `pod install` and rebuild. See [CLI options](/fcm-mode#cli-reference) and the [manual SwiftPM alternative](/react-native/ios/remote-notification-support#alternative-swift-package-manager).
 
-On iOS, `handleFcmMessage` is a no-op in background/killed (the NSE has already displayed the notification); in foreground it displays the banner as usual.
+On iOS, `handleFcmMessage` leaves display to the system unless the app is active. Foreground display also depends on the [client configuration](/fcm-mode#client-api-reference).
 
 ### Next steps
 
@@ -140,7 +140,7 @@ Fetch and update the token on every app boot in case it has changed, and conside
 
 > This section is retained only for users with an **existing** integration built on the upstream Notifee manual pattern who cannot migrate right now. **New integrations should use FCM Mode instead.**
 >
-> The legacy pattern bypasses FCM Mode's iOS NSE/alert handling, so iOS behavior differs from Android: silent pushes are throttled by APNs (30–60% drop rate is typical), there is no automatic attachment handling, and no foreground customization via NSE. These are inherent trade-offs of the approach and are the reason FCM Mode exists.
+> The legacy pattern bypasses FCM Mode's iOS NSE/alert handling, so iOS behavior differs from Android: iOS can throttle silent pushes, there is no automatic attachment handling, and no foreground customization via NSE. These are inherent trade-offs of the approach and are the reason FCM Mode exists.
 
 The pattern sends a data-only FCM payload with a serialized notification object and calls `displayNotification` on the client:
 
