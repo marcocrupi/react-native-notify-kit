@@ -17,6 +17,8 @@ async function main() {
     'shared/nse/initNseCore',
     'shared/nse/notifeeExtensionFlag',
     'shared/nse/patchPodfile',
+    'shared/nse/patchXcodeProject',
+    'ios/withNotifyKitIosNseFiles',
     'ios/withNotifyKitIosNsePodfile',
   ]) {
     const source = path.join(root, 'src', `${name}.ts`);

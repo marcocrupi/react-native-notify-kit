@@ -9,11 +9,18 @@ import {
   renderNseEntitlementsPlist,
   renderNseInfoPlist,
 } from '../shared/nse/initNseCore';
-import type { ExpoConfigLike } from './withNotifyKitIosNseAppExtension';
+import { patchPodfileForNotifyKitNse } from '../shared/nse/patchPodfile';
+import { inspectNseProject, type XcodeProject } from '../shared/nse/patchXcodeProject';
+import { resolveNotifyKitPackagePathFromIos } from './withNotifyKitIosNsePodfile';
+import {
+  resolveNotifyKitIosNseBundleIdentifier,
+  type ExpoConfigLike,
+} from './withNotifyKitIosNseAppExtension';
 
 type DangerousModConfig<TConfig extends ExpoConfigLike> = TConfig & {
   modRequest: {
     platformProjectRoot: string;
+    projectName?: string;
     [key: string]: unknown;
   };
 };
@@ -53,11 +60,26 @@ export function withNotifyKitIosNseFiles<TConfig extends ExpoConfigLike>(
     return config;
   }
 
-  const { withDangerousMod } = requireExpoConfigPlugins();
+  const { withDangerousMod, IOSConfig } = requireExpoConfigPlugins();
 
   return withDangerousMod(config, [
     'ios',
     modConfig => {
+      // Expo runs dangerous mods before its Podfile and Xcode mods. Check the
+      // existing native project first so refusal leaves no new service behind.
+      const { platformProjectRoot, projectRoot, projectName } = modConfig.modRequest;
+      const podfile = path.join(platformProjectRoot, 'Podfile');
+      if (typeof projectRoot === 'string') {
+        const bundleIdentifier = resolveNotifyKitIosNseBundleIdentifier(config, nseOptions);
+        const project = IOSConfig.XcodeUtils.getPbxproj(projectRoot);
+        inspectNseProject(project, nseOptions.targetName, projectName, bundleIdentifier);
+        patchPodfileForNotifyKitNse(fs.readFileSync(podfile, 'utf8'), {
+          targetName: nseOptions.targetName,
+          parentTargetName: projectName,
+          placement: 'topLevel',
+          packagePathFromIos: resolveNotifyKitPackagePathFromIos(projectRoot, platformProjectRoot),
+        });
+      }
       writeNotifyKitIosNseFiles(
         modConfig.modRequest.platformProjectRoot,
         nseOptions.targetName,
@@ -77,21 +99,72 @@ export function writeNotifyKitIosNseFiles(
   },
 ): void {
   const targetDir = path.join(platformProjectRoot, targetName);
-  fs.mkdirSync(targetDir, { recursive: true });
+  const pending: Array<{ file: string; contents: string; previous?: string }> = [];
+  function plan(file: string, contents: string, reconcile?: (current: string) => string | null) {
+    if (!fs.existsSync(file)) {
+      pending.push({ file, contents });
+      return;
+    }
+    const previous = fs.readFileSync(file, 'utf8');
+    if (previous === contents) return;
+    const updated = reconcile?.(previous);
+    if (updated == null)
+      throw new Error(
+        `[react-native-notify-kit] Refusing to overwrite existing ${file}. ` +
+          'Delete it or make it match the generated NotifyKit NSE template.',
+      );
+    if (updated !== previous) pending.push({ file, contents: updated, previous });
+  }
 
-  writeFileIfMissingOrIdentical(
-    path.join(targetDir, 'NotificationService.swift'),
-    renderNotificationServiceSwift(),
-  );
-  writeFileIfMissingOrIdentical(
+  plan(path.join(targetDir, 'NotificationService.swift'), renderNotificationServiceSwift());
+  plan(
     path.join(targetDir, 'Info.plist'),
     renderNseInfoPlist({ targetName, ...versionOptions }),
     contents => reconcileGeneratedNseInfoPlist(contents, targetName, versionOptions),
   );
-  writeFileIfMissingOrIdentical(
-    path.join(targetDir, `${targetName}.entitlements`),
-    renderNseEntitlementsPlist(),
-  );
+  plan(path.join(targetDir, `${targetName}.entitlements`), renderNseEntitlementsPlist());
+  if (!pending.length) return;
+  if (
+    fs.lstatSync(targetDir, { throwIfNoEntry: false })?.isSymbolicLink() ||
+    pending.some(
+      ({ file, previous }) => previous !== undefined && fs.lstatSync(file).isSymbolicLink(),
+    )
+  ) {
+    throw new Error('Refusing to update a linked NSE path. Review the symlink manually.');
+  }
+  const created = fs.mkdirSync(targetDir, { recursive: true });
+  // Write replacements next to the destination and rename only after a
+  // complete write. Undo earlier creations if a subsequent write fails.
+  const written: string[] = [];
+  try {
+    for (const entry of pending.sort(
+      (a, b) => Number(a.previous !== undefined) - Number(b.previous !== undefined),
+    )) {
+      if (entry.previous === undefined) {
+        const fd = fs.openSync(entry.file, 'wx');
+        written.push(entry.file);
+        try {
+          fs.writeFileSync(fd, entry.contents);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } else {
+        // Only Info.plist can be refreshed, and it is always committed last.
+        const dir = fs.mkdtempSync(path.join(targetDir, '.notifykit-'));
+        const tmp = path.join(dir, 'Info.plist');
+        try {
+          fs.writeFileSync(tmp, entry.contents, { mode: fs.statSync(entry.file).mode });
+          fs.renameSync(tmp, entry.file);
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  } catch (error) {
+    for (const file of written) fs.unlinkSync(file);
+    if (created) fs.rmdirSync(targetDir);
+    throw error;
+  }
 }
 
 function resolveNseVersionOptions(config: ExpoConfigLike): NotifyKitNseVersionOptions {
@@ -160,35 +233,9 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function writeFileIfMissingOrIdentical(
-  filePath: string,
-  contents: string,
-  reconcile?: (currentContents: string) => string | null,
-): void {
-  if (fs.existsSync(filePath)) {
-    const currentContents = fs.readFileSync(filePath, 'utf8');
-    if (currentContents !== contents) {
-      const reconciledContents = reconcile?.(currentContents) ?? null;
-      if (reconciledContents !== null) {
-        if (reconciledContents !== currentContents) {
-          fs.writeFileSync(filePath, reconciledContents, 'utf8');
-        }
-        return;
-      }
-
-      throw new Error(
-        `[react-native-notify-kit] Refusing to overwrite existing ${filePath}. ` +
-          'Delete it or make it match the generated NotifyKit NSE template.',
-      );
-    }
-    return;
-  }
-
-  fs.writeFileSync(filePath, contents, 'utf8');
-}
-
 function requireExpoConfigPlugins(): {
   withDangerousMod: WithDangerousMod;
+  IOSConfig: { XcodeUtils: { getPbxproj: (root: string) => XcodeProject } };
 } {
   try {
     return require('expo/config-plugins') as ReturnType<typeof requireExpoConfigPlugins>;

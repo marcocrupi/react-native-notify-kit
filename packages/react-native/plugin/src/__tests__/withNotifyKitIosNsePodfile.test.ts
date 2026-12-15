@@ -249,6 +249,19 @@ describe('NotifyKit Expo Podfile mod', () => {
     expect(countOccurrences(nseTargetBlock, 'use_frameworks!')).toBe(1);
   });
 
+  it('keeps bare use_frameworks! dynamic when the host never reads the static property', async () => {
+    mockPodfileProperties({ 'ios.useFrameworks': 'static' });
+    const plugins = [['expo-build-properties', { ios: { useFrameworks: 'static' } }]];
+    const input =
+      PODFILE_WITH_USE_FRAMEWORKS +
+      PODFILE_WITH_EXISTING_NSE_USE_FRAMEWORKS.slice(BASIC_PODFILE.length);
+    const contents = await runPodfileMod(input, { plugins });
+    const nse = getTopLevelTargetBlock(contents, 'NotifyKitNSE');
+    expect(nse).toContain('  use_frameworks!');
+    expect(nse).not.toContain(':linkage =>');
+    expect(await runPodfileMod(contents, { plugins })).toBe(contents);
+  });
+
   it('propagates dynamic host use_frameworks to the Expo NSE target', async () => {
     const contents = await runPodfileMod(PODFILE_WITH_DYNAMIC_USE_FRAMEWORKS);
     const nseTargetBlock = getTopLevelTargetBlock(contents, 'NotifyKitNSE');

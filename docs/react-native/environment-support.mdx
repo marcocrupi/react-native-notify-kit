@@ -9,12 +9,24 @@ NotifyKit requires React Native's **New Architecture**. The tables below record 
 
 | Environment                                                | Requirement or scope                                                                                                      |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Published RN peer range                                    | `>=0.73.0` in 10.10.2. See [older template limits](#older-react-native-templates).                                        |
+| Published RN peer range                                    | `>=0.73.0` in 10.10.3. See [older template limits](#older-react-native-templates).                                        |
 | Bare development fixture                                   | React Native 0.85.3.                                                                                                      |
 | Earliest tested bare patch with both Debug builds verified | React Native 0.83.10. Its iOS simulator launch failed, and the overall minimum React Native version remains undetermined. |
 | Android                                                    | Library runtime floor is Android 7.0 (API 24). Consumer compile SDK is at least 35.                                       |
 | iOS                                                        | Both NotifyKit podspecs require iOS 15.1 or later. RN or Expo can require a higher target.                                |
 | JavaScript engine and bundler                              | The test fixtures used their default Hermes and Metro. Alternate engines and bundlers are unqualified.                    |
+
+## Native integration checks
+
+The peer range controls package resolution. A successful install or TypeScript check does not guarantee a native build. RN 0.73.0 and 0.73.11 lack `BaseReactPackage` on Android. Their stock iOS 13.4 target is below the podspec requirement. Use a New Architecture template that meets both native toolchains.
+
+For iOS, follow the [installation instructions for your RNFirebase version](https://github.com/invertase/react-native-firebase/blob/v21.14.0/docs/index.md). In a control without NotifyKit, RNFirebase App and Messaging 21.14.0 with RN 0.85.3, Xcode 27 and static frameworks encountered non-modular React header errors in RNFBApp. This combination has no verified framework build here. The private smoke app uses modular headers and static libraries. Its custom Firebase forwarding and APNs handling are specific to that test host. Keep Firebase delegate proxying at its documented setting for a standard installation.
+
+With development signing and a Release build, we observed inconsistent APNs environment selection in a standard RNFirebase Messaging 21.14.0 app using Firebase Messaging 11.11.0, including in the control without NotifyKit. A returned FCM token alone cannot confirm delivery. Check the signed APS entitlement and the environment selected during registration before testing delivery. This observation is specific to that build and signing combination.
+
+On Expo 57.0.34 with RNFirebase App 21.14.0, the Firebase config plugin reported that it skipped initialization in `AppDelegate.swift`, including in a project without NotifyKit. Check the generated app delegate and verify Firebase startup separately even when prebuild exits successfully.
+
+Xcode 27 also rejects deployment targets below iOS 15 in some generated privacy bundles, including PromisesObjC. Check the affected targets and dependency versions separately. The smoke app aligns only older privacy resource bundles with its existing iOS minimum during pod installation. It retains the manifests. This hook is local to the fixture.
 
 ## Published 10.10.2 build matrix
 
@@ -58,7 +70,7 @@ Expo 58 smoke covered TurboModule lookup, immediate display, matching ID readbac
 
 ## Older React Native templates
 
-**NotifyKit 10.10.2 cannot build on Android with RN 0.73.** Its Kotlin `NotifeePackage` extends `BaseReactPackage`, which is absent from RN 0.73 and first shipped in RN 0.74. The published peer range still admits RN 0.73 during package resolution. [Published 10.10.2 npm manifest](https://registry.npmjs.org/react-native-notify-kit/10.10.2) · [RN 0.74.0 Android source](https://github.com/react/react-native/blob/v0.74.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/BaseReactPackage.java)
+**NotifyKit 10.10.2 and 10.10.3 cannot build on Android with RN 0.73.** Its Kotlin `NotifeePackage` extends `BaseReactPackage`, which is absent from RN 0.73 and first shipped in RN 0.74. The published peer range still admits RN 0.73 during package resolution. [Published 10.10.2 npm manifest](https://registry.npmjs.org/react-native-notify-kit/10.10.2) · [RN 0.74.0 Android source](https://github.com/react/react-native/blob/v0.74.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/BaseReactPackage.java)
 
 The stock templates checked for RN 0.73–0.75 (0.73.0, 0.73.11, 0.74.7 and 0.75.5) use Android compile SDK 34, AGP below 8.6.0 and an iOS deployment target of 13.4. Those defaults fall below NotifyKit's build requirements on both platforms. These findings apply to the stock configurations checked. [RN 0.73 release notes](https://reactnative.dev/blog/2023/12/06/0.73-debugging-improvements-stable-symlinks) · [RN 0.76 release notes](https://reactnative.dev/blog/2024/10/23/release-0.76-new-architecture)
 

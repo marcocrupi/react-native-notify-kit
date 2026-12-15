@@ -33,6 +33,20 @@ describe('initNse integration', () => {
     ctx.cleanup();
   });
 
+  it('resolves the core relative to the real iOS project through a directory alias', async () => {
+    const installed = path.join(ctx.root, 'node_modules', 'react-native-notify-kit');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'package.json'), '{}');
+    const alias = path.join(ctx.root, 'linked-project');
+    fs.symlinkSync(ctx.root, alias, 'dir');
+    await initNse({ iosPath: path.join(alias, 'ios') });
+    const podfile = fs.readFileSync(path.join(ctx.root, 'ios', 'Podfile'), 'utf8');
+    expect(podfile).toContain(
+      "pod 'RNNotifeeCore', :path => '../node_modules/react-native-notify-kit'",
+    );
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
   it('creates all expected files in a fresh project', async () => {
     await initNse({
       iosPath: path.join(ctx.root, 'ios'),

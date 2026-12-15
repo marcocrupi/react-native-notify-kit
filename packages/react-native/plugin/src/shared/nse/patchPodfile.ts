@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { ensureNotifeeExtensionFlag } from './notifeeExtensionFlag';
 
 const DEFAULT_PACKAGE_PATH_FROM_IOS = '../node_modules/react-native-notify-kit';
@@ -7,6 +8,7 @@ const RNFB_POST_INSTALL_MARKER =
 
 export interface NotifyKitNsePodfilePatchOptions {
   targetName: string;
+  parentTargetName?: string;
   packagePathFromIos?: string;
   placement?: 'nested' | 'topLevel';
   useFrameworks?: false | true | 'static' | 'dynamic';
@@ -22,150 +24,219 @@ export function patchPodfileForNotifyKitNse(
   options: NotifyKitNsePodfilePatchOptions,
 ): NotifyKitNsePodfilePatchResult {
   let patched = ensureNotifeeExtensionFlag(podfileText);
-  let changed = patched !== podfileText;
+
   const packagePathFromIos = options.packagePathFromIos ?? DEFAULT_PACKAGE_PATH_FROM_IOS;
   const placement = options.placement ?? 'nested';
   const useFrameworks = options.useFrameworks ?? false;
 
-  const existingNseTarget = findUncommentedTargetBlock(patched, options.targetName);
-
-  if (!existingNseTarget) {
-    if (!hasUncommentedTarget(patched, options.targetName)) {
-      const withNseTarget = insertNseTarget(
-        patched,
-        options.targetName,
-        packagePathFromIos,
-        placement,
-        useFrameworks,
+  const escapedPath = packagePathFromIos.replace(/['\\]/g, char => '\\' + char);
+  if (placement === 'topLevel') {
+    const layout = inspectExpoPodfile(patched, options.targetName);
+    if (options.parentTargetName && options.parentTargetName !== layout.host) {
+      throw new Error(
+        'The Podfile host target does not match the Xcode project. Review it manually.',
       );
-      if (withNseTarget === null) {
-        return { contents: patched, didChange: changed };
+    }
+    const lines = patched.split('\n');
+    const linkage = buildUseFrameworksLine(useFrameworks, '  ');
+    const core = `pod 'RNNotifeeCore', :path => '${escapedPath}'`;
+    if (layout.core) {
+      // Only replace the two generated directives. Leave the order of every
+      // consumer statement intact, even when pods precede the core.
+      if (lines[layout.core - 1].trim() !== core) {
+        throw new Error(
+          'Review the existing RNNotifeeCore path manually before changing the package location.',
+        );
       }
-      patched = withNseTarget;
-      changed = true;
+      const indent = lines[layout.core - 1].match(/^\s*/)?.[0] ?? '';
+      lines[layout.core - 1] = (layout.framework ? '' : linkage) + indent + core;
+      if (layout.framework) lines[layout.framework - 1] = linkage.trimEnd();
     }
-  } else if (placement === 'topLevel') {
-    const withUpdatedNseTarget = updateTopLevelNseTargetBlock(
-      patched,
-      existingNseTarget,
-      packagePathFromIos,
-      useFrameworks,
-    );
-    if (withUpdatedNseTarget !== patched) {
-      patched = withUpdatedNseTarget;
-      changed = true;
+    const hook = layout.hook;
+    const indent = hook ? (lines[hook.start - 1].match(/^[ \t]*/)?.[0] ?? '') : '';
+    const snippet = buildRnfbPostInstallSnippet(indent + '  ', hook?.parameter ?? 'installer');
+    if (hook) {
+      if (
+        !lines
+          .slice(hook.start, hook.end - 1)
+          .join('\n')
+          .includes(snippet.trimEnd())
+      ) {
+        if (patched.includes(RNFB_POST_INSTALL_MARKER))
+          throw new Error('Review the customized NotifyKit post_install hook manually.');
+        lines[hook.end - 1] = '\n' + snippet + lines[hook.end - 1];
+      }
     }
+    if (layout.framework && !linkage) lines.splice(layout.framework - 1, 1);
+    patched = lines.join('\n');
+    if (!layout.core)
+      patched = appendBlock(
+        patched,
+        `target '${options.targetName}' do\n${linkage}  ${core}\nend\n`,
+      );
+    if (!hook) patched = appendBlock(patched, 'post_install do |installer|\n' + snippet + 'end\n');
+  } else {
+    // Historical helper default. The Expo mod always requests top-level placement.
+    if (!hasUncommentedTarget(patched, options.targetName)) {
+      const block = `\n  target '${options.targetName}' do\n    inherit! :search_paths\n    pod 'RNNotifeeCore', :path => '${escapedPath}'\n  end\n`;
+      const start = patched.search(/^target\s+['"][^'"]+['"]\s+do/m);
+      const end = start < 0 ? patched.length : findMatchingRubyBlockEnd(patched, start);
+      if (end < 0)
+        throw new Error(
+          "Could not locate main app target's closing 'end' in Podfile. NSE insertion aborted.",
+        );
+      patched = patched.slice(0, end) + block + patched.slice(end);
+    }
+    patched = ensureRnfbPostInstallPatch(patched);
   }
-
-  const withRnfbPatch = ensureRnfbPostInstallPatch(patched);
-  if (withRnfbPatch !== patched) {
-    patched = withRnfbPatch;
-    changed = true;
-  }
-
-  return { contents: patched, didChange: changed };
+  return { contents: patched, didChange: patched !== podfileText };
 }
 
-function insertNseTarget(
-  content: string,
-  targetName: string,
-  packagePathFromIos: string,
-  placement: 'nested' | 'topLevel',
-  useFrameworks: false | true | 'static' | 'dynamic',
-): string | null {
-  const block = buildNseTargetBlock(targetName, packagePathFromIos, placement, useFrameworks);
+interface ExpoLayout {
+  host: string;
+  core?: number;
+  framework?: number;
+  hook?: { start: number; end: number; parameter: string };
+}
 
-  const targetMatch = content.match(/^target\s+['"][^'"]+['"]\s+do/m);
-  if (!targetMatch || targetMatch.index === undefined) {
-    return appendNseTarget(content, block, placement);
-  }
+// Ripper gives us both Ruby scope and the physical lines we may edit.
+// Never execute the consumer Podfile or infer ownership from indentation.
+const INSPECT = String.raw`
+require 'ripper'
+require 'json'
+class Layout < Ripper::SexpBuilderPP
+  def on_do_block(*args)
+    super << lineno
+  end
+end
 
-  const targetEndIndex = findMatchingRubyBlockEnd(content, targetMatch.index);
+def refuse(message)
+  puts JSON.generate(error: message)
+  exit
+end
 
-  if (targetEndIndex === -1) {
+def calls(node, *names)
+  return [] unless node.is_a?(Array)
+  token = case node[0]
+  when :command, :fcall, :vcall, :def then node[1]
+  when :command_call, :call, :defs then node[3]
+  end
+  found = token && names.include?(token[1]) ? [token] : []
+  node.each { |child| found.concat(calls(child, *names)) if child.is_a?(Array) }
+  found
+end
+
+def direct(stmt, name)
+  call, block = stmt[1], stmt[2]
+  return unless stmt[0] == :method_add_block && block[0] == :do_block &&
+    block[2].drop(2).compact.empty?
+  return block if calls(call, name).size == 1
+end
+
+name = ARGV.first
+source = STDIN.read
+lines = source.lines
+parser = Layout.new(source)
+tree = parser.parse
+refuse('Invalid Podfile syntax') if !tree || parser.error? || source.match?(/^__END__\r?$/)
+refuse('Cannot prove target scope') unless calls(tree,'abstract_target','eval','instance_eval','class_eval','module_eval').empty?
+root = []
+targets = {}
+tree[1].each do |stmt|
+  block = direct(stmt,'target')
+  unless block
+    root << stmt
+    next
+  end
+  call = stmt[1]
+  line = calls(call,'target').first[2][0]
+  match = lines[line-1].match(/^\s*target\s+(['"])([\w .-]+)\1\s+do\s*(?:#.*)?$/)
+  refuse('Expected unique literal target names') unless match && call[0] == :command && !targets.key?(match[2])
+  targets[match[2]] = block[2][1]
+end
+if calls(tree,'target').size != targets.size
+  refuse("Nested or conditional target. Move the NSE outside the host, remove inherit! :search_paths and match host linkage")
+end
+ext = targets.delete(name)
+refuse('Expected one host and at most one matching NSE') unless targets.size == 1
+host = targets.values.first
+# Only let the line-based linkage detector act on direct calls it understands.
+# Expo's two conditional directives are evaluated from the properties and ENV.
+directives = lines.each_index.select { |i| lines[i].match?(/^\s*use_frameworks!(?:\s|$)/) }
+refuse('Review custom linkage') unless directives ==
+  calls(tree, 'use_frameworks!').map { |token| token[2][0]-1 }.sort
+(root + host).each do |stmt|
+  refs = calls(stmt, 'use_frameworks!')
+  next if refs.empty?
+  line = lines[refs.first[2][0]-1].sub(/#.*/, '').strip
+  literal = line.match?(/^use_frameworks!(?:\s+(?::linkage\s*=>|linkage:)\s*:(?:static|dynamic))?$/)
+  expo = line.match?(/^use_frameworks!\s+(?::linkage\s*=>|linkage:)\s*((?:podfile_properties|ENV)\[['"][\w.]+['"]\])\.to_sym\s+if\s+\1$/)
+  refuse('Review custom host linkage') unless refs.size == 1 &&
+    ((literal && [:command,:vcall,:method_add_arg].include?(stmt[0])) || (expo && stmt[0] == :if_mod))
+end
+refuse('Move shared dependencies into their own targets') unless calls(root,'pod','podspec','inherit!','use_native_modules!','use_react_native!','use_expo_modules!').empty?
+result = {host: targets.keys.first}
+if ext
+  refuse('Remove inheritance and autolinking from the NSE') unless calls(ext,'inherit!','podspec','use_native_modules!','use_react_native!','use_expo_modules!').empty?
+  pods = ext.select { |s| s[0] == :command && s[1][1] == 'pod' }
+  refuse('Expected direct NSE pods') unless pods.size == calls(ext,'pod').size
+  pods.each do |pod|
+    line = pod[1][2][0]
+    # Read this call's literal, even if several pods share a physical line.
+    arg = pod.dig(2, 1, 0) if pod[2][0] == :args_add_block
+    content = arg[1] if arg && arg[0] == :string_literal
+    dep = content[1][1] if content && content.size == 2 && content[1][0] == :@tstring_content
+    refuse('Review custom NSE dependencies') unless dep && dep.match?(/\A[\w.\/-]+\z/)
+    refuse('Review custom NSE dependencies') if
+      dep.match?(/^(?:RNNotifee(?:Core\/|\/|$)|NotifeeCore(?:\/|$)|hermes-engine|RNFB|Firebase)/) ||
+      dep.match?(/^(?:React-|React(?:Codegen|Common|NativeDependencies|AppDependencyProvider)?(?:\/|$)|RCT[A-Z])/)
+    next unless dep == 'RNNotifeeCore'
+    refuse('Expected one generated RNNotifeeCore path') if result[:core] ||
+      !lines[line-1].match?(/^\s*pod 'RNNotifeeCore', :path => '(?:[^'\\]|\\['\\])+'\s*$/)
+    result[:core] = line
+  end
+  refuse('Missing RNNotifeeCore in existing NSE') unless result[:core]
+  refs = calls(ext,'use_frameworks!')
+  if refs.any?
+    line = refs.first[2][0]
+    refuse('Review custom NSE linkage') unless refs.size == 1 &&
+      lines[line-1].match?(/^\s*use_frameworks!(?: :linkage => :(?:static|dynamic))?\s*$/) &&
+      ext.any? { |s| [:command,:vcall,:method_add_arg].include?(s[0]) && calls(s,'use_frameworks!') == refs }
+    result[:framework] = line
+  end
+end
+hooks = calls(tree,'post_install')
+if hooks.any?
+  start = hooks.first[2][0]
+  block = (root+host).map { |stmt| direct(stmt,'post_install') }.compact.first
+  param = lines[start-1][/^\s*post_install\s+do\s+\|([a-z_]\w*)\|\s*(?:#.*)?$/,1]
+  refuse('Expected one post_install do |installer| block') unless hooks.size == 1 && block && param &&
+    lines[block.last-1].match?(/^\s*end\s*(?:#.*)?$/)
+  result[:hook] = {start:start, end:block.last, parameter:param}
+end
+puts JSON.generate(result)
+`;
+
+export function inspectExpoPodfile(contents: string, targetName: string): ExpoLayout {
+  let result: ExpoLayout & { error?: string };
+  try {
+    result = JSON.parse(
+      execFileSync('ruby', ['-e', INSPECT, '--', targetName], {
+        encoding: 'utf8',
+        input: contents,
+        timeout: 10000,
+      }),
+    );
+  } catch {
     throw new Error(
-      "Could not locate main app target's closing 'end' in Podfile. NSE insertion aborted. " +
-        'Your Podfile may use abstract_target, unusual formatting, or nested blocks - ' +
-        'add the NSE target manually per the legacy guide.',
+      'Cannot inspect Podfile with Ruby (Ripper). Check Ruby or configure the NSE manually.',
     );
   }
-
-  if (placement === 'topLevel') {
-    const insertIndex = findLineEnd(content, targetEndIndex);
-    const separator = insertIndex > 0 && content[insertIndex - 1] === '\n' ? '\n' : '\n\n';
-    return content.slice(0, insertIndex) + separator + block + content.slice(insertIndex);
-  }
-
-  const insertIndex = targetEndIndex;
-  return content.slice(0, insertIndex) + block + content.slice(insertIndex);
-}
-
-function buildNseTargetBlock(
-  targetName: string,
-  packagePathFromIos: string,
-  placement: 'nested' | 'topLevel',
-  useFrameworks: false | true | 'static' | 'dynamic',
-): string {
-  if (placement === 'topLevel') {
-    const useFrameworksLine = buildUseFrameworksLine(useFrameworks, '  ');
-
-    return (
-      `target '${targetName}' do\n` +
-      useFrameworksLine +
-      `  pod 'RNNotifeeCore', :path => '${packagePathFromIos}'\n` +
-      `end\n`
+  if (result.error)
+    throw new Error(
+      `NotifyKit NSE: ${result.error}. Review the manual CocoaPods migration in docs/fcm-mode.mdx before prebuilding.`,
     );
-  }
-
-  return (
-    `\n  target '${targetName}' do\n` +
-    `    inherit! :search_paths\n` +
-    `    pod 'RNNotifeeCore', :path => '${packagePathFromIos}'\n` +
-    `  end\n`
-  );
-}
-
-function updateTopLevelNseTargetBlock(
-  content: string,
-  targetBlock: RubyTargetBlock,
-  packagePathFromIos: string,
-  useFrameworks: false | true | 'static' | 'dynamic',
-): string {
-  const originalBlock = content.slice(targetBlock.startIndex, targetBlock.endIndex);
-  const hasTrailingNewline = originalBlock.endsWith('\n');
-  const blockWithoutTrailingNewline = hasTrailingNewline
-    ? originalBlock.slice(0, -1)
-    : originalBlock;
-  const lines = blockWithoutTrailingNewline.split('\n');
-
-  if (lines.length < 2) {
-    return content;
-  }
-
-  const targetLine = lines[0];
-  const endLine = lines[lines.length - 1];
-  const targetIndent = targetLine.match(/^[ \t]*/)?.[0] ?? '';
-  const bodyIndent = `${targetIndent}  `;
-  const generatedLines = [
-    ...buildUseFrameworksLine(useFrameworks, bodyIndent).trimEnd().split('\n').filter(Boolean),
-    `${bodyIndent}pod 'RNNotifeeCore', :path => '${packagePathFromIos}'`,
-  ];
-  const preservedBodyLines = lines
-    .slice(1, -1)
-    .filter(line => !isUncommentedUseFrameworksLine(line))
-    .filter(line => !isUncommentedRnNotifeeCorePodLine(line))
-    .filter(line => !isUncommentedSearchPathInheritanceLine(line));
-  const updatedBlock =
-    [targetLine, ...generatedLines, ...preservedBodyLines, endLine].join('\n') +
-    (hasTrailingNewline ? '\n' : '');
-
-  if (updatedBlock === originalBlock) {
-    return content;
-  }
-
-  return (
-    content.slice(0, targetBlock.startIndex) + updatedBlock + content.slice(targetBlock.endIndex)
-  );
+  return result;
 }
 
 function buildUseFrameworksLine(
@@ -187,18 +258,8 @@ function buildUseFrameworksLine(
   return '';
 }
 
-function appendNseTarget(content: string, block: string, placement: 'nested' | 'topLevel'): string {
-  if (placement === 'nested') {
-    return content + '\n' + block;
-  }
-
-  const separator = content.length === 0 ? '' : content.endsWith('\n') ? '\n' : '\n\n';
-  return content + separator + block;
-}
-
-function findLineEnd(content: string, lineStartIndex: number): number {
-  const newlineIndex = content.indexOf('\n', lineStartIndex);
-  return newlineIndex === -1 ? content.length : newlineIndex + 1;
+function appendBlock(content: string, block: string): string {
+  return content + (content.endsWith('\n') ? '\n' : '\n\n') + block;
 }
 
 function ensureRnfbPostInstallPatch(content: string): string {
@@ -328,50 +389,6 @@ function countRubyBlockOpeners(line: string): number {
 
 function stripRubyLineComment(line: string): string {
   return line.replace(/#.*$/, '');
-}
-
-interface RubyTargetBlock {
-  startIndex: number;
-  endIndex: number;
-}
-
-function findUncommentedTargetBlock(content: string, targetName: string): RubyTargetBlock | null {
-  const pattern = new RegExp(
-    `^[ \\t]*target\\s+['"]${escapeRegex(targetName)}['"]\\s+do\\b.*$`,
-    'gm',
-  );
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(content)) !== null) {
-    const line = match[0];
-    if (stripRubyLineComment(line).trim().length === 0) {
-      continue;
-    }
-
-    const endLineStart = findMatchingRubyBlockEnd(content, match.index);
-    if (endLineStart === -1) {
-      return null;
-    }
-
-    return {
-      startIndex: match.index,
-      endIndex: findLineEnd(content, endLineStart),
-    };
-  }
-
-  return null;
-}
-
-function isUncommentedUseFrameworksLine(line: string): boolean {
-  return /^use_frameworks!(?:\s|$)/.test(stripRubyLineComment(line).trim());
-}
-
-function isUncommentedRnNotifeeCorePodLine(line: string): boolean {
-  return /^pod\s+['"]RNNotifeeCore['"](?:\s|,|$)/.test(stripRubyLineComment(line).trim());
-}
-
-function isUncommentedSearchPathInheritanceLine(line: string): boolean {
-  return /^inherit!\s+:search_paths\b/.test(stripRubyLineComment(line).trim());
 }
 
 function hasUncommentedTarget(content: string, targetName: string): boolean {

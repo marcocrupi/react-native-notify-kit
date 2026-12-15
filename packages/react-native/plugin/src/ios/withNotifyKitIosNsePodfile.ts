@@ -64,12 +64,12 @@ export function withNotifyKitIosNsePodfile<TConfig extends ExpoConfigLike>(
     if (configuredUseFrameworks === 'static' || configuredUseFrameworks === 'dynamic') {
       podfileProperties['ios.useFrameworks'] = configuredUseFrameworks;
     }
-    const hostUseFrameworks = detectPodfileUseFrameworks(modConfig.modResults.contents, {
+    // A bare use_frameworks! means dynamic, even when an unused property says static.
+    const useFrameworks = detectPodfileUseFrameworks(modConfig.modResults.contents, {
       ignoredTargetName: nseOptions.targetName,
       podfileProperties,
       env: process.env,
     });
-    const useFrameworks = resolveNseUseFrameworks(hostUseFrameworks, configuredUseFrameworks);
     const result = patchPodfileForNotifyKitNse(modConfig.modResults.contents, {
       targetName: nseOptions.targetName,
       packagePathFromIos,
@@ -151,21 +151,6 @@ function readExpoPodfileProperties(platformProjectRoot: string): Record<string, 
 
 function isFileNotFoundError(error: unknown): boolean {
   return isPlainObject(error) && error.code === 'ENOENT';
-}
-
-function resolveNseUseFrameworks(
-  hostUseFrameworks: PodfileUseFrameworks,
-  configuredUseFrameworks: PodfileUseFrameworks,
-): PodfileUseFrameworks {
-  if (hostUseFrameworks === false) {
-    return false;
-  }
-
-  if (hostUseFrameworks === true && configuredUseFrameworks !== false) {
-    return configuredUseFrameworks;
-  }
-
-  return hostUseFrameworks;
 }
 
 function detectConfiguredExpoBuildPropertiesUseFrameworks(

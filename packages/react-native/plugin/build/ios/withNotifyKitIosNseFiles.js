@@ -1,29 +1,51 @@
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.withNotifyKitIosNseFiles = withNotifyKitIosNseFiles;
+exports.writeNotifyKitIosNseFiles = writeNotifyKitIosNseFiles;
 const fs = require('fs');
 const path = require('path');
-
-const {
-  DEFAULT_NSE_CURRENT_PROJECT_VERSION,
-  DEFAULT_NSE_MARKETING_VERSION,
-  renderNotificationServiceSwift,
-  renderNseEntitlementsPlist,
-  renderNseInfoPlist,
-} = require('../shared/nse/initNseCore');
-
+const initNseCore_1 = require('../shared/nse/initNseCore');
+const patchPodfile_1 = require('../shared/nse/patchPodfile');
+const patchXcodeProject_1 = require('../shared/nse/patchXcodeProject');
+const withNotifyKitIosNsePodfile_1 = require('./withNotifyKitIosNsePodfile');
+const withNotifyKitIosNseAppExtension_1 = require('./withNotifyKitIosNseAppExtension');
 const MARKETING_VERSION_MARKER = '__NOTIFYKIT_NSE_MARKETING_VERSION__';
 const CURRENT_PROJECT_VERSION_MARKER = '__NOTIFYKIT_NSE_CURRENT_PROJECT_VERSION__';
-
 function withNotifyKitIosNseFiles(config, nseOptions) {
   if (!nseOptions.enabled) {
     return config;
   }
-
-  const { withDangerousMod } = requireExpoConfigPlugins();
-
+  const { withDangerousMod, IOSConfig } = requireExpoConfigPlugins();
   return withDangerousMod(config, [
     'ios',
     modConfig => {
+      // Expo runs dangerous mods before its Podfile and Xcode mods. Check the
+      // existing native project first so refusal leaves no new service behind.
+      const { platformProjectRoot, projectRoot, projectName } = modConfig.modRequest;
+      const podfile = path.join(platformProjectRoot, 'Podfile');
+      if (typeof projectRoot === 'string') {
+        const bundleIdentifier = (0,
+        withNotifyKitIosNseAppExtension_1.resolveNotifyKitIosNseBundleIdentifier)(
+          config,
+          nseOptions,
+        );
+        const project = IOSConfig.XcodeUtils.getPbxproj(projectRoot);
+        (0, patchXcodeProject_1.inspectNseProject)(
+          project,
+          nseOptions.targetName,
+          projectName,
+          bundleIdentifier,
+        );
+        (0, patchPodfile_1.patchPodfileForNotifyKitNse)(fs.readFileSync(podfile, 'utf8'), {
+          targetName: nseOptions.targetName,
+          parentTargetName: projectName,
+          placement: 'topLevel',
+          packagePathFromIos: (0, withNotifyKitIosNsePodfile_1.resolveNotifyKitPackagePathFromIos)(
+            projectRoot,
+            platformProjectRoot,
+          ),
+        });
+      }
       writeNotifyKitIosNseFiles(
         modConfig.modRequest.platformProjectRoot,
         nseOptions.targetName,
@@ -33,45 +55,97 @@ function withNotifyKitIosNseFiles(config, nseOptions) {
     },
   ]);
 }
-
 function writeNotifyKitIosNseFiles(
   platformProjectRoot,
   targetName,
   versionOptions = {
-    marketingVersion: DEFAULT_NSE_MARKETING_VERSION,
-    currentProjectVersion: DEFAULT_NSE_CURRENT_PROJECT_VERSION,
+    marketingVersion: initNseCore_1.DEFAULT_NSE_MARKETING_VERSION,
+    currentProjectVersion: initNseCore_1.DEFAULT_NSE_CURRENT_PROJECT_VERSION,
   },
 ) {
   const targetDir = path.join(platformProjectRoot, targetName);
-  fs.mkdirSync(targetDir, { recursive: true });
-
-  writeFileIfMissingOrIdentical(
+  const pending = [];
+  function plan(file, contents, reconcile) {
+    if (!fs.existsSync(file)) {
+      pending.push({ file, contents });
+      return;
+    }
+    const previous = fs.readFileSync(file, 'utf8');
+    if (previous === contents) return;
+    const updated = reconcile?.(previous);
+    if (updated == null)
+      throw new Error(
+        `[react-native-notify-kit] Refusing to overwrite existing ${file}. ` +
+          'Delete it or make it match the generated NotifyKit NSE template.',
+      );
+    if (updated !== previous) pending.push({ file, contents: updated, previous });
+  }
+  plan(
     path.join(targetDir, 'NotificationService.swift'),
-    renderNotificationServiceSwift(),
+    (0, initNseCore_1.renderNotificationServiceSwift)(),
   );
-  writeFileIfMissingOrIdentical(
+  plan(
     path.join(targetDir, 'Info.plist'),
-    renderNseInfoPlist({ targetName, ...versionOptions }),
+    (0, initNseCore_1.renderNseInfoPlist)({ targetName, ...versionOptions }),
     contents => reconcileGeneratedNseInfoPlist(contents, targetName, versionOptions),
   );
-  writeFileIfMissingOrIdentical(
+  plan(
     path.join(targetDir, `${targetName}.entitlements`),
-    renderNseEntitlementsPlist(),
+    (0, initNseCore_1.renderNseEntitlementsPlist)(),
   );
+  if (!pending.length) return;
+  if (
+    fs.lstatSync(targetDir, { throwIfNoEntry: false })?.isSymbolicLink() ||
+    pending.some(
+      ({ file, previous }) => previous !== undefined && fs.lstatSync(file).isSymbolicLink(),
+    )
+  ) {
+    throw new Error('Refusing to update a linked NSE path. Review the symlink manually.');
+  }
+  const created = fs.mkdirSync(targetDir, { recursive: true });
+  // Write replacements next to the destination and rename only after a
+  // complete write. Undo earlier creations if a subsequent write fails.
+  const written = [];
+  try {
+    for (const entry of pending.sort(
+      (a, b) => Number(a.previous !== undefined) - Number(b.previous !== undefined),
+    )) {
+      if (entry.previous === undefined) {
+        const fd = fs.openSync(entry.file, 'wx');
+        written.push(entry.file);
+        try {
+          fs.writeFileSync(fd, entry.contents);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } else {
+        // Only Info.plist can be refreshed, and it is always committed last.
+        const dir = fs.mkdtempSync(path.join(targetDir, '.notifykit-'));
+        const tmp = path.join(dir, 'Info.plist');
+        try {
+          fs.writeFileSync(tmp, entry.contents, { mode: fs.statSync(entry.file).mode });
+          fs.renameSync(tmp, entry.file);
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  } catch (error) {
+    for (const file of written) fs.unlinkSync(file);
+    if (created) fs.rmdirSync(targetDir);
+    throw error;
+  }
 }
-
 function resolveNseVersionOptions(config) {
   return {
-    marketingVersion: optionalString(config.version) ?? DEFAULT_NSE_MARKETING_VERSION,
+    marketingVersion: optionalString(config.version) ?? initNseCore_1.DEFAULT_NSE_MARKETING_VERSION,
     currentProjectVersion:
-      optionalString(config.ios?.buildNumber) ?? DEFAULT_NSE_CURRENT_PROJECT_VERSION,
+      optionalString(config.ios?.buildNumber) ?? initNseCore_1.DEFAULT_NSE_CURRENT_PROJECT_VERSION,
   };
 }
-
 function optionalString(value) {
   return typeof value === 'string' ? value : undefined;
 }
-
 // React Native's post_install (NewArchitectureHelper.set_RCTNewArchEnabled_in_info_plist)
 // appends this exact top-level entry to every target Info.plist, including the NSE.
 // Recognize only its canonical serialization immediately before the root </dict>, and
@@ -79,7 +153,6 @@ function optionalString(value) {
 const RN_NEW_ARCH_ENABLED_ENTRY_PATTERN =
   '(\\t<key>RCTNewArchEnabled</key>\\n\\t<(?:true|false)/>\\n)?';
 const ROOT_DICT_END = '</dict>\n</plist>\n';
-
 // Returns the contents to keep for a NotifyKit-generated Info.plist (refreshed version
 // fields plus any preserved tooling entry), or null when the file has consumer changes.
 function reconcileGeneratedNseInfoPlist(contents, targetName, versionOptions) {
@@ -87,19 +160,16 @@ function reconcileGeneratedNseInfoPlist(contents, targetName, versionOptions) {
   if (toolingEntry === null) {
     return null;
   }
-
-  const generated = renderNseInfoPlist({ targetName, ...versionOptions });
+  const generated = (0, initNseCore_1.renderNseInfoPlist)({ targetName, ...versionOptions });
   if (!generated.endsWith(ROOT_DICT_END)) {
     return null;
   }
-
   return generated.slice(0, -ROOT_DICT_END.length) + toolingEntry + ROOT_DICT_END;
 }
-
 // Returns the exact optional tooling entry ('' when absent), or null when the contents
 // are not the generated template.
 function matchGeneratedNseInfoPlist(contents, targetName) {
-  const templateWithMarkers = renderNseInfoPlist({
+  const templateWithMarkers = (0, initNseCore_1.renderNseInfoPlist)({
     targetName,
     marketingVersion: MARKETING_VERSION_MARKER,
     currentProjectVersion: CURRENT_PROJECT_VERSION_MARKER,
@@ -107,57 +177,28 @@ function matchGeneratedNseInfoPlist(contents, targetName) {
   if (!templateWithMarkers.endsWith(ROOT_DICT_END)) {
     return null;
   }
-
   const escapedTemplateBody = escapeRegExp(templateWithMarkers.slice(0, -ROOT_DICT_END.length))
     .replace(MARKETING_VERSION_MARKER, '[^<]*')
     .replace(CURRENT_PROJECT_VERSION_MARKER, '[^<]*');
   const match = new RegExp(
     `^${escapedTemplateBody}${RN_NEW_ARCH_ENABLED_ENTRY_PATTERN}${escapeRegExp(ROOT_DICT_END)}$`,
   ).exec(contents);
-
   return match ? (match[1] ?? '') : null;
 }
-
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
-
-function writeFileIfMissingOrIdentical(filePath, contents, reconcile) {
-  if (fs.existsSync(filePath)) {
-    const currentContents = fs.readFileSync(filePath, 'utf8');
-    if (currentContents !== contents) {
-      const reconciledContents = reconcile?.(currentContents) ?? null;
-      if (reconciledContents !== null) {
-        if (reconciledContents !== currentContents) {
-          fs.writeFileSync(filePath, reconciledContents, 'utf8');
-        }
-        return;
-      }
-
-      throw new Error(
-        `[react-native-notify-kit] Refusing to overwrite existing ${filePath}. ` +
-          'Delete it or make it match the generated NotifyKit NSE template.',
-      );
-    }
-    return;
-  }
-
-  fs.writeFileSync(filePath, contents, 'utf8');
-}
-
 function requireExpoConfigPlugins() {
   try {
     return require('expo/config-plugins');
   } catch (error) {
     try {
-      return require(require.resolve('expo/config-plugins', { paths: [process.cwd()] }));
+      const expoConfigPluginsPath = require.resolve('expo/config-plugins', {
+        paths: [process.cwd()],
+      });
+      return require(expoConfigPluginsPath);
     } catch {
       throw error;
     }
   }
 }
-
-module.exports = {
-  withNotifyKitIosNseFiles,
-  writeNotifyKitIosNseFiles,
-};

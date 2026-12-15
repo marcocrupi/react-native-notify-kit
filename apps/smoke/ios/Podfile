@@ -39,5 +39,20 @@ target 'NotifeeExample' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # RN adjusts native pod targets but skips the separate privacy bundles.
+    # Xcode 27 rejects their legacy iOS 9–13 settings even for this iOS 15.1 app.
+    minimum = Gem::Version.new(min_ios_version_supported)
+    installer.pods_project.native_targets.each do |target|
+      next unless target.symbol_type == :bundle && target.name.end_with?('_Privacy')
+
+      target.build_configurations.each do |configuration|
+        settings = configuration.build_settings
+        current = settings['IPHONEOS_DEPLOYMENT_TARGET']
+        next unless current && Gem::Version.correct?(current) && Gem::Version.new(current) < minimum
+
+        settings['IPHONEOS_DEPLOYMENT_TARGET'] = minimum.to_s
+      end
+    end
   end
 end

@@ -45,7 +45,7 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 
 - Officially recommended by Invertase as the community-maintained fork (April 2026)
 - Maintained fork of Notifee — actively developed and published as `react-native-notify-kit`
-- New Architecture only (TurboModules)
+- New Architecture only (TurboModules). The npm peer range admits React Native 0.73, which lacks the Android bridge superclass required by this package. See [environment support](https://docs.page/marcocrupi/react-native-notify-kit/react-native/environment-support) for template and toolchain limits.
 - Expo CNG / prebuild support for development builds. Expo Go is not supported.
 - iOS FCM Mode Notification Service Extension automation via config plugin.
 - Android foreground service manifest configuration via config plugin, with explicit opt-in for foreground service types.
@@ -432,6 +432,8 @@ export default {
 ```
 
 Run Expo prebuild or an EAS development build after adding the plugin. The plugin adds the EAS `appExtensions` entry and generates the Swift service, `Info.plist`, entitlements, Xcode target, `.appex` embed phase, and Podfile target. Expo Go is not supported.
+
+**Updating an existing iOS project.** Back up native customizations first. With Expo 57.0.34 use `npx expo prebuild -p ios --no-clean` to keep the current project. Check the flags in your installed CLI. Recreating the native directory discards local edits before plugins run. The plugin checks the Podfile with Ruby and refuses nested or ambiguous extensions. Follow the [manual Podfile migration](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#migrate-an-existing-bare-cocoapods-extension) and keep your custom Swift service, entitlements and hooks. For a manually maintained extension, leave NSE generation disabled.
 
 ### Bare React Native automated setup
 

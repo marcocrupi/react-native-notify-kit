@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Expo iOS** incremental prebuild checks extension ownership before writing files. It rejects nested and ambiguous setups, preserves compatible custom settings and pods, and embeds the extension in the host's PlugIns directory even when another copy phase exists.
+- **iOS CLI** command `init-nse` now resolves the core pod relative to the real iOS project directory when `--ios-path` uses a directory alias.
 - **iOS**: The notification service extension now preserves the first attachment's Server SDK `identifier`. Existing `id` payloads keep working, including when reconstructed by the FCM client.
 - **Server SDK**: `buildNotifyKitPayload` now rejects non-string iOS attachment identifiers and arrays used as attachment objects before serialization.
 

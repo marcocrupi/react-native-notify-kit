@@ -323,6 +323,16 @@ During Expo prebuild, the plugin:
 
 The default bundle identifier is `<ios.bundleIdentifier>.NotifyKitNSE`. The plugin requires `ios.bundleIdentifier` when `ios.notificationServiceExtension` is enabled.
 
+### Incremental iOS prebuild
+
+Back up the native project before running prebuild. On Expo 57.0.34, use `npx expo prebuild --platform ios --no-clean` to reuse it. Check `npx expo prebuild --help` for your CLI version. A clean generation removes local native files before the plugin can inspect them.
+
+The generator uses Ruby (Ripper) to parse the Podfile without executing it. It expects one app target and one separate CocoaPods extension with a single local `RNNotifeeCore` dependency. It preserves additional direct pods and the body of a conventional `post_install do |installer|` hook. It updates app version fields in recognized templates. Swift files, plists or entitlements with hand edits can cause a refusal. Review those differences and keep any App Groups and signing settings you need.
+
+Keep the standard Expo framework directives or use a direct `use_frameworks! :linkage => :static` or `:dynamic` declaration. The plugin stops on other forms it cannot safely interpret, including `use_frameworks! false`, parenthesized calls and custom conditional blocks. Check every additional pod's dependencies for extension safety.
+
+For a nested legacy extension, follow the [manual migration](#migrate-an-existing-bare-cocoapods-extension) using the existing target name. Keep the extension outside the app target, remove search-path inheritance, match host linkage and check for one dependency and one embedded extension in Xcode. Review renamed targets, custom core paths, nonstandard hooks and mixed dependency managers manually. If you maintain the extension yourself, leave the generation option disabled and keep the native project under source control. The plugin cannot roll back changes made by Expo or other plugins.
+
 ### iOS prerequisites
 
 - Use Expo prebuild, `expo run:ios`, or EAS development builds. Expo Go cannot load the generated native extension.

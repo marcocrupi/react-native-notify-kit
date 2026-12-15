@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import { DEFAULT_NSE_CURRENT_PROJECT_VERSION, DEFAULT_NSE_MARKETING_VERSION } from './initNseCore';
 
 export interface XcodeProject {
+  getFirstTarget(): { uuid: string };
   addTarget(
     name: string,
     type: string,
@@ -55,18 +56,21 @@ export function patchXcodeProjectForNotifyKitNse(
     currentProjectVersion = DEFAULT_NSE_CURRENT_PROJECT_VERSION,
   } = options;
   const warnings: string[] = [];
-  const existingTargetUuid = findTargetByName(proj, targetName);
+  const existingTargetUuid = inspectNseProject(
+    proj,
+    targetName,
+    parentTargetName,
+    bundleIdentifier,
+  );
 
   if (existingTargetUuid) {
-    const didChange = setBuildSettings(
-      proj,
-      existingTargetUuid,
-      targetName,
-      bundleIdentifier,
-      deploymentTarget,
-      marketingVersion,
-      currentProjectVersion,
-    );
+    // Only the app version and build number track Expo on subsequent runs.
+    let didChange = false;
+    for (const settings of getTargetBuildSettings(proj, existingTargetUuid, targetName)) {
+      didChange = setBuildSetting(settings, 'MARKETING_VERSION', marketingVersion) || didChange;
+      didChange =
+        setBuildSetting(settings, 'CURRENT_PROJECT_VERSION', currentProjectVersion) || didChange;
+    }
 
     if (!didChange) {
       return { didChange: false, warnings };
@@ -80,6 +84,8 @@ export function patchXcodeProjectForNotifyKitNse(
     };
   }
 
+  const objects = (proj as any).hash.project.objects;
+  const previousPhases = new Set(Object.keys(objects.PBXCopyFilesBuildPhase ?? {}));
   const target = proj.addTarget(targetName, 'app_extension', targetName);
 
   if (!target || !target.uuid) {
@@ -89,7 +95,26 @@ export function patchXcodeProjectForNotifyKitNse(
   const targetUuid = target.uuid;
   const productUuid = getTargetProductUuid(target);
 
-  fixProductFileReference(proj, targetName);
+  if (!productUuid) throw new Error('Missing NSE product reference.');
+  const product = objects.PBXFileReference[productUuid];
+  delete product.fileEncoding;
+  delete product.lastKnownFileType;
+
+  // node-xcode creates a PlugIns phase but may append to the first phase
+  // named Copy Files anywhere in the project. Move only our new product.
+  const phases = objects.PBXCopyFilesBuildPhase;
+  const destinations = Object.keys(phases).filter(
+    id => !previousPhases.has(id) && String(phases[id].dstSubfolderSpec) === '13',
+  );
+  const copies = productCopies(proj, productUuid);
+  if (destinations.length !== 1 || copies.length !== 1) {
+    throw new Error('Cannot identify a unique embed phase for the new NSE.');
+  }
+  const { phaseId, index } = copies[0];
+  if (phaseId !== destinations[0]) {
+    const [file] = phases[phaseId].files.splice(index, 1);
+    phases[destinations[0]].files.push(file);
+  }
 
   proj.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', targetUuid);
   proj.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', targetUuid);
@@ -110,6 +135,11 @@ export function patchXcodeProjectForNotifyKitNse(
     stripRnfbInfoPlistInputPath(proj, hostUuid);
   }
 
+  // Expo applies its device family to every existing target. Match the host
+  // on creation as well, so the first incremental prebuild is a no-op.
+  const family = hostUuid
+    ? getTargetBuildSettings(proj, hostUuid, parentTargetName ?? '')[0]?.TARGETED_DEVICE_FAMILY
+    : undefined;
   setBuildSettings(
     proj,
     targetUuid,
@@ -118,6 +148,7 @@ export function patchXcodeProjectForNotifyKitNse(
     deploymentTarget,
     marketingVersion,
     currentProjectVersion,
+    family,
   );
 
   return {
@@ -127,6 +158,98 @@ export function patchXcodeProjectForNotifyKitNse(
     hostTargetUuid: hostUuid ?? undefined,
     warnings,
   };
+}
+
+// xcode.addTarget embeds in the first application. Refuse ambiguous projects
+// before adding anything or adopting a same-name host or unrelated extension.
+export function inspectNseProject(
+  proj: XcodeProject,
+  targetName: string,
+  parentTargetName?: string,
+  bundleIdentifier?: string,
+): string | null {
+  const objects = (proj as any).hash.project.objects;
+  const targets = Object.entries(proj.pbxNativeTargetSection()).filter(
+    ([, target]) => typeof target === 'object',
+  ) as Array<[string, Record<string, unknown>]>;
+  const matches = targets.filter(([, t]) => String(t.name).replace(/"/g, '') === targetName);
+  const apps = targets.filter(
+    ([, t]) => String(t.productType).replace(/"/g, '') === 'com.apple.product-type.application',
+  );
+  const hostId = findHostTarget(proj, parentTargetName);
+  if (
+    !hostId ||
+    apps.length !== 1 ||
+    apps[0][0] !== hostId ||
+    (!matches.length && proj.getFirstTarget().uuid !== hostId) ||
+    targets.some(([, t]) => {
+      const name = String(t.name).replace(/"/g, '');
+      return name !== targetName && name.toLowerCase() === targetName.toLowerCase();
+    }) ||
+    matches.length > 1 ||
+    matches[0]?.[0] === hostId
+  ) {
+    throw new Error(
+      'Failed to link NotifyKit NSE target. Check for an ambiguous host or a target name collision.',
+    );
+  }
+  if (bundleIdentifier) {
+    for (const [id, other] of targets) {
+      if (id === matches[0]?.[0]) continue;
+      const list = objects.XCConfigurationList[other.buildConfigurationList as string];
+      for (const { value } of list?.buildConfigurations ?? []) {
+        const settings = objects.XCBuildConfiguration?.[value]?.buildSettings;
+        if (String(settings?.PRODUCT_BUNDLE_IDENTIFIER).replace(/"/g, '') === bundleIdentifier) {
+          throw new Error(
+            'Another target already uses the NSE bundle identifier. Review it manually.',
+          );
+        }
+      }
+    }
+  }
+  if (!matches.length) return null;
+  const [uuid, target] = matches[0];
+  if (
+    Array.isArray(target.packageProductDependencies) &&
+    target.packageProductDependencies.some(
+      ref =>
+        ref.comment === 'RNNotifeeCore' ||
+        objects.XCSwiftPackageProductDependency?.[ref.value]?.productName === 'RNNotifeeCore',
+    )
+  ) {
+    throw new Error('The NSE already uses RNNotifeeCore via SwiftPM. Keep its ownership manual.');
+  }
+  const host = objects.PBXNativeTarget[hostId];
+  const deps = host.dependencies.filter(
+    ({ value }: { value: string }) => objects.PBXTargetDependency?.[value]?.target === uuid,
+  );
+  const embeds = productCopies(proj, target.productReference);
+  if (
+    String(target.productType).replace(/"/g, '') !== 'com.apple.product-type.app-extension' ||
+    !target.productReference ||
+    deps.length !== 1 ||
+    embeds.length !== 1 ||
+    String(objects.PBXCopyFilesBuildPhase[embeds[0].phaseId].dstSubfolderSpec) !== '13' ||
+    host.buildPhases.filter(({ value }: { value: string }) => value === embeds[0].phaseId)
+      .length !== 1 ||
+    !objects.XCConfigurationList[target.buildConfigurationList as string]?.buildConfigurations
+      ?.length
+  ) {
+    throw new Error(
+      'Review the existing NSE manually. Expected an app extension with one host dependency and one embed phase.',
+    );
+  }
+  if (bundleIdentifier) {
+    const configs =
+      objects.XCConfigurationList[target.buildConfigurationList as string].buildConfigurations;
+    for (const { value } of configs) {
+      const settings = objects.XCBuildConfiguration?.[value]?.buildSettings;
+      if (String(settings?.PRODUCT_BUNDLE_IDENTIFIER).replace(/"/g, '') !== bundleIdentifier) {
+        throw new Error('Review the existing NSE bundle identifier manually before prebuilding.');
+      }
+    }
+  }
+  return uuid;
 }
 
 function findHostTarget(proj: XcodeProject, parentTargetName?: string): string | null {
@@ -175,6 +298,7 @@ function setBuildSettings(
   deploymentTarget: string,
   marketingVersion: string,
   currentProjectVersion: string,
+  family = `"1,2"`,
 ): boolean {
   let didChange = false;
 
@@ -183,7 +307,7 @@ function setBuildSettings(
       setBuildSetting(settings, 'INFOPLIST_FILE', `"${targetName}/Info.plist"`) || didChange;
     didChange =
       setBuildSetting(settings, 'PRODUCT_BUNDLE_IDENTIFIER', `"${bundleId}"`) || didChange;
-    didChange = setBuildSetting(settings, 'TARGETED_DEVICE_FAMILY', `"1,2"`) || didChange;
+    didChange = setBuildSetting(settings, 'TARGETED_DEVICE_FAMILY', family) || didChange;
     didChange =
       setBuildSetting(settings, 'IPHONEOS_DEPLOYMENT_TARGET', deploymentTarget) || didChange;
     didChange = setBuildSetting(settings, 'MARKETING_VERSION', marketingVersion) || didChange;
@@ -273,17 +397,16 @@ function setBuildSetting(settings: Record<string, string>, key: string, value: s
   return true;
 }
 
-function fixProductFileReference(proj: XcodeProject, targetName: string): void {
-  const fileRefs = (proj as any).hash.project.objects.PBXFileReference;
-  if (!fileRefs) return;
-  for (const [, value] of Object.entries(fileRefs)) {
-    if (typeof value !== 'object') continue;
-    const ref = value as Record<string, unknown>;
-    if (String(ref.name ?? '').replace(/"/g, '') === `${targetName}.appex`) {
-      delete ref.fileEncoding;
-      delete ref.lastKnownFileType;
-    }
+function productCopies(proj: XcodeProject, product: unknown) {
+  const objects = (proj as any).hash.project.objects;
+  const phases = objects.PBXCopyFilesBuildPhase ?? {};
+  const copies: Array<{ phaseId: string; index: number }> = [];
+  for (const phaseId of Object.keys(phases)) {
+    phases[phaseId].files?.forEach(({ value }: { value: string }, index: number) => {
+      if (objects.PBXBuildFile[value]?.fileRef === product) copies.push({ phaseId, index });
+    });
   }
+  return copies;
 }
 
 function genUuid(): string {
@@ -296,11 +419,19 @@ function addTargetDependencyManual(
   extensionUuid: string,
   extensionName: string,
 ): void {
+  const objects = (proj as any).hash.project.objects;
+  // node-xcode wires this edge itself when the dependency sections exist.
+  const hostTarget = objects.PBXNativeTarget[hostUuid];
+  if (
+    hostTarget.dependencies.some(
+      ({ value }: { value: string }) =>
+        objects.PBXTargetDependency?.[value]?.target === extensionUuid,
+    )
+  )
+    return;
+
   const proxyUuid = genUuid();
   const depUuid = genUuid();
-
-  const objects = (proj as any).hash.project.objects;
-
   const rootObject = (proj as any).hash.project.rootObject as string;
 
   if (!objects.PBXContainerItemProxy) objects.PBXContainerItemProxy = {};
@@ -321,10 +452,7 @@ function addTargetDependencyManual(
   };
   objects.PBXTargetDependency[`${depUuid}_comment`] = 'PBXTargetDependency';
 
-  const hostTarget = objects.PBXNativeTarget[hostUuid];
-  if (hostTarget && Array.isArray(hostTarget.dependencies)) {
-    hostTarget.dependencies.push({ value: depUuid, comment: 'PBXTargetDependency' });
-  }
+  hostTarget.dependencies.push({ value: depUuid, comment: 'PBXTargetDependency' });
 }
 
 function stripRnfbInfoPlistInputPath(proj: XcodeProject, hostUuid: string): void {

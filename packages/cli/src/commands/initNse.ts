@@ -93,7 +93,7 @@ export async function initNse(opts: InitNseOptions): Promise<void> {
       const manifest = require.resolve('react-native-notify-kit/package.json', {
         paths: [absIosDir],
       });
-      packagePathFromIos = path.relative(absIosDir, path.dirname(manifest));
+      packagePathFromIos = path.relative(fs.realpathSync(absIosDir), path.dirname(manifest));
     } catch {
       // Retain the conventional relative path when scaffolding before install.
     }
