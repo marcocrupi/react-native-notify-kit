@@ -27,8 +27,9 @@
 #import "NotifeeCoreFcmIdentity.h"
 #import "NotifeeCoreUtil.h"
 
-@interface NotifeeCoreUNUserNotificationCenter (Rechain)
+@interface NotifeeCoreUNUserNotificationCenter (Internal)
 - (void)rechainUserNotificationCenterDelegate;
+- (void)readInitialNotification:(notifeeMethodNSDictionaryBlock)block;
 @end
 
 static NSString *const kNotifeeRollingPublicId = @"notifee_rolling_public_id";
@@ -1221,12 +1222,17 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                                              trigger:nil];
 
     dispatch_async(dispatch_get_main_queue(), ^{
+      NSObject *completionLock = [NSObject new];
+      __block BOOL completed = NO;
       [center addNotificationRequest:request
                withCompletionHandler:^(NSError *error) {
+                 @synchronized(completionLock) {
+                   if (completed) return;
+                   completed = YES;
+                 }
                  if (error == nil) {
-                   // When the app is in foreground, willPresentNotification: emits
-                   // DELIVERED for all Notifee-owned notifications. Only emit here
-                   // when the app is NOT active to avoid duplicate events.
+                   // Each immediate request has its own completion. willPresent can
+                   // arrive before or after it, including while the app is inactive.
                    dispatch_async(dispatch_get_main_queue(), ^{
                      BOOL isApplicationActive = NO;
                      if (![NotifeeCoreUtil isAppExtension]) {
@@ -1237,14 +1243,13 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                              application.applicationState == UIApplicationStateActive;
                        }
                      }
-                     if (!isApplicationActive) {
-                       [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
-                         @"type" : @(NotifeeCoreEventTypeDelivered),
-                         @"detail" : @{
-                           @"notification" : notificationDetail,
-                         }
-                       }];
-                     }
+                     // Preserve the foreground payload and the background remote flag.
+                     [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
+                       @"type" : @(NotifeeCoreEventTypeDelivered),
+                       @"detail" : @{
+                         @"notification" : isApplicationActive ? notification : notificationDetail,
+                       }
+                     }];
                    });
                  }
                  block(error);
@@ -1723,8 +1728,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
 + (void)getInitialNotification:(notifeeMethodNSDictionaryBlock)block {
   [[NotifeeCoreUNUserNotificationCenter instance] rechainUserNotificationCenterDelegate];
 
-  [NotifeeCoreUNUserNotificationCenter instance].initialNotificationBlock = block;
-  [[NotifeeCoreUNUserNotificationCenter instance] getInitialNotification];
+  [[NotifeeCoreUNUserNotificationCenter instance] readInitialNotification:block];
 }
 
 + (void)setBadgeCount:(NSInteger)count withBlock:(notifeeMethodVoidBlock)block {

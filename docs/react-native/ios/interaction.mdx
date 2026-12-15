@@ -30,9 +30,11 @@ Foreground taps are handled by `onForegroundEvent`. On 10.10.2 with RN 0.88.1, n
 
 Register both handlers when handling taps across app states.
 
+On iOS, prefer the event handlers for new code. If you use `getInitialNotification()`, an available interaction can be read once. When there is no interaction or it has already been consumed, the promise resolves to `null`. Reading it does not consume the separate `PRESS` event.
+
 ## Notification Delivery Events
 
-On iOS, `EventType.DELIVERED` is emitted to `onForegroundEvent` whenever a Notify Kit-owned notification is presented to the user while the app is in foreground. This includes local `displayNotification` calls, trigger notifications that fire in foreground, and `handleFcmMessage` foreground displays. See the [behaviour guide](/react-native/ios/behaviour#foreground-delivery-events) for the iOS-specific caveats (background / killed trigger notifications do not emit DELIVERED on iOS).
+Immediate local notifications emit one `EventType.DELIVERED` per successful call. See [delivery events](/react-native/ios/behaviour#foreground-delivery-events) for listener routing during startup and the limits on background trigger notifications.
 
 ## Quick Actions
 

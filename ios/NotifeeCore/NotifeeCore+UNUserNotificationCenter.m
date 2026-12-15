@@ -31,6 +31,7 @@ typedef void (^NotifeeCoreVoidCompletionHandler)(void);
 @end
 
 @interface NotifeeCoreUNUserNotificationCenter ()
+@property(nonatomic, strong) NSMutableArray<notifeeMethodNSDictionaryBlock> *pendingInitialReads;
 - (void)rechainUserNotificationCenterDelegate;
 @end
 
@@ -195,23 +196,42 @@ static UNNotificationPresentationOptions NotifeeCoreDefaultPresentationOptions(v
 }
 
 - (void)markInitialNotificationGathered {
-  _initialNotificationGathered = YES;
+  @synchronized(self) {
+    _initialNotificationGathered = YES;
+  }
+}
+
+// Launch and API reads may race. Detach all waiting readers and consume the
+// interaction together, then resolve outside the lock, including on reentry.
+- (void)readInitialNotification:(notifeeMethodNSDictionaryBlock)block {
+  NSArray<notifeeMethodNSDictionaryBlock> *readers;
+  NSDictionary *initial;
+  @synchronized(self) {
+    if (block != nil) {
+      if (_pendingInitialReads == nil) _pendingInitialReads = [NSMutableArray new];
+      [_pendingInitialReads addObject:[block copy]];
+    }
+    if (!_initialNotificationGathered || _pendingInitialReads.count == 0) return;
+
+    readers = _pendingInitialReads;
+    _pendingInitialReads = nil;
+    initial = _initialNotification;
+    _initialNotification = nil;
+  }
+
+  for (notifeeMethodNSDictionaryBlock reader in readers) {
+    reader(nil, initial);
+    initial = nil;
+  }
 }
 
 - (nullable NSDictionary *)getInitialNotification {
-  if (_initialNotificationGathered && _initialNotificationBlock != nil) {
-    // copying initial notification
-    if (_initialNotification != nil && _notificationOpenedAppID != nil) {
-      NSDictionary *initialNotificationCopy = [_initialNotification copy];
-      _initialNotification = nil;
-      _initialNotificationBlock(nil, initialNotificationCopy);
-    } else {
-      _initialNotificationBlock(nil, nil);
-    }
-
+  notifeeMethodNSDictionaryBlock block;
+  @synchronized(self) {
+    block = _initialNotificationBlock;
     _initialNotificationBlock = nil;
   }
-
+  [self readInitialNotification:block];
   return nil;
 }
 
@@ -286,16 +306,16 @@ static UNNotificationPresentationOptions NotifeeCoreDefaultPresentationOptions(v
           UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList;
     }
 
-    // Emit DELIVERED for every Notifee-owned notification presented in foreground.
-    // Previously guarded by `notifeeTrigger != nil`, which suppressed the event for
-    // displayNotification() calls — only trigger notifications got DELIVERED in foreground.
-    // Android emits DELIVERED unconditionally; this aligns iOS behavior.
-    [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
-      @"type" : @(NotifeeCoreEventTypeDelivered),
-      @"detail" : @{
-        @"notification" : notifeeNotification,
-      }
-    }];
+    // displayNotification owns DELIVERED for immediate local requests (nil trigger).
+    // Push and scheduled requests still emit here, once per presentation.
+    if (notification.request.trigger != nil || [notifeeNotification[@"remote"] isEqual:@YES]) {
+      [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
+        @"type" : @(NotifeeCoreEventTypeDelivered),
+        @"detail" : @{
+          @"notification" : notifeeNotification,
+        }
+      }];
+    }
 
     completionHandler(presentationOptions);
     if (isRollingTimestampNotification) {
@@ -332,7 +352,7 @@ static UNNotificationPresentationOptions NotifeeCoreDefaultPresentationOptions(v
   BOOL isRollingTimestampNotification =
       [self isRollingTimestampNotificationRequest:response.notification.request];
 
-  _notificationOpenedAppID = notifeeNotification[@"id"];
+  NSString *openedID = notifeeNotification[@"id"];
 
   // External notifications prefer downstream handling in both flag states.
   if (notifeeNotification == nil) {
@@ -408,8 +428,14 @@ static UNNotificationPresentationOptions NotifeeCoreDefaultPresentationOptions(v
     // event.detail
     event[@"detail"] = eventDetail;
 
-    // store notification for getInitialNotification
-    _initialNotification = [eventDetail copy];
+    // Only owned interactions are eligible. An external response or dismissal
+    // must not change the eligibility of an earlier unconsumed interaction.
+    if (openedID != nil) {
+      @synchronized(self) {
+        _notificationOpenedAppID = openedID;
+        _initialNotification = [eventDetail copy];
+      }
+    }
 
     [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:event];
 

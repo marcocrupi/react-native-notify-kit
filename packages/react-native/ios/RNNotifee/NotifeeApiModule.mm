@@ -128,12 +128,8 @@ RCT_EXPORT_MODULE();
     // Known limitation: this also routes non-tap events (DELIVERED,
     // TRIGGER_NOTIFICATION_CREATED, DISMISSED) to the background channel
     // if they happen to be emitted while the app is in Inactive state for
-    // unrelated reasons (Control Center open, incoming call, etc.). In
-    // practice this is rare because DELIVERED originates from
-    // willPresentNotification: (only called when app is Active) and the
-    // API-triggered events require an interactive JS context. If this
-    // becomes a real-world problem, the routing should be split by event
-    // type rather than by state alone.
+    // unrelated reasons (Control Center open, incoming call, etc.) or
+    // while the application is still starting.
     BOOL isBackground =
         RCTRunningInAppExtension() ||
         [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
@@ -237,7 +233,9 @@ RCT_EXPORT_MODULE();
 - (void)getInitialNotification:(RCTPromiseResolveBlock)resolve
                         reject:(RCTPromiseRejectBlock)reject {
   [NotifeeCore getInitialNotification:^(NSError *_Nullable error, NSDictionary *notification) {
-    [self resolve:resolve orReject:reject promiseWithError:error orResult:notification];
+    // TurboModules convert nil to undefined. This API promises JS null.
+    id result = notification ?: (id)[NSNull null];
+    [self resolve:resolve orReject:reject promiseWithError:error orResult:result];
   }];
 }
 

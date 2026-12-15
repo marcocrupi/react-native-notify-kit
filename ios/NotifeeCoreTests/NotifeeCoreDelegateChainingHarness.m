@@ -313,6 +313,19 @@ static UNNotification *HarnessNotifeeNotification(NSString *identifier) {
   return (UNNotification *)(id)notification;
 }
 
+// A scheduled request exercises delegate-owned delivery independently of
+// displayNotification. The immediate path is also checked for presentation.
+static UNNotification *HarnessScheduledNotification(NSString *identifier) {
+  HarnessNotification *notification = [HarnessNotification new];
+  UNNotificationTrigger *trigger = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:60
+                                                                                      repeats:NO];
+  notification.request =
+      [UNNotificationRequest requestWithIdentifier:identifier
+                                           content:HarnessNotifeeRequest(identifier).content
+                                           trigger:trigger];
+  return (UNNotification *)(id)notification;
+}
+
 static UNNotificationResponse *HarnessNonNotifeeResponse(NSString *identifier) {
   HarnessNotificationResponse *response = [HarnessNotificationResponse new];
   response.notification = HarnessNonNotifeeNotification(identifier);
@@ -705,6 +718,18 @@ static void HarnessFutureTestNotifeeOwnedDoesNotForward(
   id<UNUserNotificationCenterDelegate> currentDelegate = center.delegate;
   [currentDelegate userNotificationCenter:center
                   willPresentNotification:HarnessNotifeeNotification(@"future-owned-will-present")
+                    withCompletionHandler:^(UNNotificationPresentationOptions options) {
+                      completionCount += 1;
+                      receivedOptions = options;
+                    }];
+
+  HarnessAssert(completionCount == 1 && receivedOptions == expectedOptions &&
+                    HarnessCoreEventCount() == coreEventsBefore,
+                testName, @"immediate presentation must complete without duplicating add delivery");
+  completionCount = 0;
+  receivedOptions = UNNotificationPresentationOptionNone;
+  [currentDelegate userNotificationCenter:center
+                  willPresentNotification:HarnessScheduledNotification(@"scheduled")
                     withCompletionHandler:^(UNNotificationPresentationOptions options) {
                       completionCount += 1;
                       receivedOptions = options;
@@ -1284,6 +1309,11 @@ static void HarnessIssue95Audit(UNUserNotificationCenter *center) {
             ownedCompletions++;
           }];
     [a userNotificationCenter:center
+        willPresentNotification:HarnessScheduledNotification(@"scheduled")
+          withCompletionHandler:^(UNNotificationPresentationOptions value) {
+            ownedCompletions++;
+          }];
+    [a userNotificationCenter:center
         didReceiveNotificationResponse:HarnessNotifeeResponse(@"trigger")
                  withCompletionHandler:^{
                    ownedCompletions++;
@@ -1294,7 +1324,7 @@ static void HarnessIssue95Audit(UNUserNotificationCenter *center) {
                  withCompletionHandler:^{
                    ownedCompletions++;
                  }];
-    HarnessAssert(ownedCompletions == 3 && HarnessCoreEventCount() == 3 && proxy.hops == 0, name,
+    HarnessAssert(ownedCompletions == 4 && HarnessCoreEventCount() == 3 && proxy.hops == 0, name,
                   @"owned local/trigger/FCM paths changed under cycle state");
     HarnessFinishTest(name, before);
   }
