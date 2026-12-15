@@ -2,23 +2,9 @@ import Foundation
 import UserNotifications
 import RNNotifeeCore
 
-private func nseLog(_ message: String) {
-  NSLog("[NotifyKitNSE] %@", message)
-}
-
-private func requestedAttachmentURLs(from userInfo: [AnyHashable: Any]) -> [String] {
-  guard let serializedOptions = userInfo["notifee_options"] as? String,
-        let data = serializedOptions.data(using: .utf8),
-        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let ios = json["ios"] as? [String: Any],
-        let attachments = ios["attachments"] as? [[String: Any]] else {
-    return []
-  }
-
-  return attachments.compactMap { attachment in
-    attachment["url"] as? String
-  }
-}
+#if DEBUG
+import os.log
+#endif
 
 class NotificationService: UNNotificationServiceExtension {
   var contentHandler: ((UNNotificationContent) -> Void)?
@@ -38,18 +24,12 @@ class NotificationService: UNNotificationServiceExtension {
     self.bestAttemptContent = mutableContent
     deliveryLock.unlock()
 
-    let requestedAttachmentUrls = requestedAttachmentURLs(from: request.content.userInfo)
-
-    nseLog(
-      "didReceive id=\(request.identifier) title=\(request.content.title) " +
-        "hasNotifeeOptions=\(request.content.userInfo["notifee_options"] != nil) " +
-        "requestedAttachments=\(requestedAttachmentUrls.count) " +
-        "urls=\(requestedAttachmentUrls.joined(separator: ","))"
-    )
+    #if DEBUG
+    os_log("[NotifyKitNSE] didReceive")
+    #endif
 
     guard let bestAttemptContent = mutableContent else {
-      nseLog("mutableCopy failed for id=\(request.identifier); delivering original content")
-      deliverOnce(request.content)
+      deliverOnce(request.content, reason: .copyFailed)
       return
     }
 
@@ -57,18 +37,16 @@ class NotificationService: UNNotificationServiceExtension {
       request,
       with: bestAttemptContent,
       withContentHandler: { [weak self] content in
-        let deliveredAttachmentIds = content.attachments.map(\.identifier).joined(separator: ",")
-        nseLog(
-          "contentHandler id=\(request.identifier) title=\(content.title) " +
-            "deliveredAttachments=\(content.attachments.count) " +
-            "identifiers=\(deliveredAttachmentIds)"
-        )
-        self?.deliverOnce(content)
+        self?.deliverOnce(content, reason: .completed)
       }
     )
   }
 
-  private func deliverOnce(_ content: UNNotificationContent) {
+  private enum DeliveryReason {
+    case completed, copyFailed, expired
+  }
+
+  private func deliverOnce(_ content: UNNotificationContent, reason: DeliveryReason) {
     var handler: ((UNNotificationContent) -> Void)?
 
     deliveryLock.lock()
@@ -80,7 +58,16 @@ class NotificationService: UNNotificationServiceExtension {
     }
     deliveryLock.unlock()
 
-    handler?(content)
+    guard let handler = handler else { return }
+    #if DEBUG
+    switch reason {
+    case .completed: os_log("[NotifyKitNSE] contentHandler")
+    case .copyFailed: os_log("[NotifyKitNSE] mutableCopy failed")
+    case .expired: os_log("[NotifyKitNSE] serviceExtensionTimeWillExpire")
+    }
+    os_log("[NotifyKitNSE] attachments=%{public}ld", content.attachments.count)
+    #endif
+    handler(content)
   }
 
   override func serviceExtensionTimeWillExpire() {
@@ -89,12 +76,7 @@ class NotificationService: UNNotificationServiceExtension {
     deliveryLock.unlock()
 
     if let bestAttemptContent = content {
-      nseLog(
-        "serviceExtensionTimeWillExpire id=\(bestAttemptContent.userInfo["gcm.message_id"] ?? "n/a") " +
-          "title=\(bestAttemptContent.title) " +
-          "deliveredAttachments=\(bestAttemptContent.attachments.count)"
-      )
-      deliverOnce(bestAttemptContent)
+      deliverOnce(bestAttemptContent, reason: .expired)
     }
   }
 }

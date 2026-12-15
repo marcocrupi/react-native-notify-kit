@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **iOS**: The notification service extension now preserves the first attachment's Server SDK `identifier`. Existing `id` payloads keep working, including when reconstructed by the FCM client.
+- **Server SDK**: `buildNotifyKitPayload` now rejects non-string iOS attachment identifiers and arrays used as attachment objects before serialization.
+
 - **iOS**: `decrementBadgeCount()` now clears the badge when the decrement exceeds the current count. App-wide badge updates reject out-of-range values and integer overflow, and reads fail if the application is unavailable.
 - **iOS**: Notifications skip unreadable downloaded images, recognizably invalid audio or video downloads, and HTTP 206 responses that cannot be verified as complete. Other usable media and notification text are preserved.
 - **iOS**: The notification service extension discards unused attachment and avatar downloads that finish too late, keeping files accepted for delivery.

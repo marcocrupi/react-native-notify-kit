@@ -677,21 +677,14 @@ import type {
   NotifyKitOptions,
   NotifyKitAndroidConfig,
   NotifyKitIosConfig,
-  NotifyKitPressAction,
-  NotifyKitAndroidAction,
-  NotifyKitAndroidStyle,
-  NotifyKitIosAttachment,
-  NotifyKitIosInterruptionLevel,
-  // Firebase Admin-compatible output shapes
-  NotifyKitAndroidOutput,
-  NotifyKitApnsOutput,
-  NotifyKitApnsAps,
-  NotifyKitApnsHeaders,
-  NotifyKitApnsPayload,
-  SerializedNotifeeOptions,
-  ApnsInterruptionLevel,
 } from 'react-native-notify-kit/server';
+
+type NotifyKitIosAttachment = NonNullable<NotifyKitIosConfig['attachments']>[number];
 ```
+
+Use a nonempty string for `notification.ios.attachments[].identifier` when you need a stable attachment name. Omit it for automatic naming. This name is independent of notification, request and message IDs. The Server SDK sends it unchanged. Upgrading the helper in the extension also fixes older Server SDK payloads. Updating the sender alone cannot fix an installed extension that reads only `id`.
+
+For hand-written payloads, the extension keeps the legacy `id` when both names are nonempty strings. The FCM client reconstructs local attachments as `id` and keeps its historical preference for `identifier`. Both paths use the other name when only that one is a nonempty string. Send just `identifier` to avoid conflicts. Empty strings remain accepted but are unsuitable for correlation.
 
 ### Validation rules
 
@@ -724,6 +717,7 @@ The following Server SDK errors are thrown synchronously from `buildNotifyKitPay
 | `BIG_PICTURE.largeIcon` string or null            | `Android: notification.android.style.largeIcon must be a string or null`                                                                             |
 | iOS attachments array                             | `iOS: 'notification.ios.attachments' must be an array`                                                                                               |
 | iOS attachment shape                              | `iOS: each attachment must be an object with a string 'url' field`                                                                                   |
+| iOS attachment identifier                         | `iOS: notification.ios.attachments[<index>].identifier must be a string when provided` |
 | iOS attachment https-only                         | `iOS: iOS attachments require https:// URLs. Got: <url>`                                                                                             |
 | iOS interruptionLevel enum                        | `Validation: invalid interruptionLevel '<value>'. Expected one of: passive, active, timeSensitive, critical`                                         |
 | `options` must be an object                       | `Validation: 'options' must be an object`                                                                                                            |
@@ -1103,7 +1097,7 @@ The generated `NotificationService.swift` is under your ownership after generati
 
 1. Implements `didReceive(_:withContentHandler:)`.
 2. Hands the request to `NotifeeExtensionHelper.populateNotificationContent(...)` — the ObjC helper shipped in `RNNotifeeCore` that reads `notifee_options` and applies attachments, category, thread-id, and sound.
-3. Logs `[NotifyKitNSE] didReceive ...` and `[NotifyKitNSE] contentHandler ...` via `NSLog`. Filter by process in Console.app. iOS may redact message details.
+3. In builds with the Swift `DEBUG` condition, logs the processing stage and attachment count through unified logging.
 4. Implements `serviceExtensionTimeWillExpire` as a safety net — iOS gives the NSE ~30 seconds before killing it; if an attachment download stalls, the NSE delivers whatever it has so far instead of dropping the notification entirely.
 
 ### No bridging header needed
@@ -1120,17 +1114,17 @@ Attach to the running NSE process from Xcode:
 
 1. Run the main app on device.
 2. In Xcode: **Debug → Attach to Process → `NotifyKitNSE`** (appears after the first push arrives and spawns the extension).
-3. Send a push. Set breakpoints in `NotificationService.swift` or log with `NSLog`.
+3. Send a push. Set breakpoints in `NotificationService.swift`.
 
-You can also read NSE logs in **Console.app** — filter by process `NotifyKitNSE`. The template emits two log lines per normal invocation (entry + completion), plus a third on the timeout path:
+In **Console.app**, filter by process `NotifyKitNSE`. With `DEBUG` defined on the extension, a normal completion looks like this:
 
 ```text
-[NotifyKitNSE] didReceive id=... title=... hasNotifeeOptions=true requestedAttachments=1 urls=https://...
-[NotifyKitNSE] contentHandler id=... title=... deliveredAttachments=1 identifiers=notifee-attachment-0
-[NotifyKitNSE] serviceExtensionTimeWillExpire id=... title=... deliveredAttachments=0
+[NotifyKitNSE] didReceive
+[NotifyKitNSE] contentHandler
+[NotifyKitNSE] attachments=1
 ```
 
-If `hasNotifeeOptions=false`, the server didn't send a NotifyKit-shaped payload — either you're not using `buildNotifyKitPayload`, or the payload was stripped by a proxy.
+The fallback stage is `serviceExtensionTimeWillExpire` or `mutableCopy failed`. The count describes the content passed to the system. The template omits notification data and identifiers and emits none of these logs without `DEBUG`. For an existing extension, compare its source with a freshly generated template and port the changes while preserving your customizations.
 
 ## Android specifics
 
@@ -1502,7 +1496,7 @@ If the cycle persists, update Notify Kit. For Expo, run a clean prebuild. For an
 - Confirm every attachment URL is HTTPS. The server SDK rejects non-HTTPS iOS attachment URLs.
 - Confirm the URL is reachable by the device without app authentication. The NSE only tries the first attachment. Serve the complete file. The NSE skips failed, incomplete or recognizably invalid downloads and ignores late results. See [iOS media handling](/react-native/ios/appearance#attachments).
 - Check NSE logs in Console.app by filtering for process `NotifyKitNSE`.
-- Inspect `getDisplayedNotifications()` for `ios.attachments` metadata. Metadata proves the NotifyKit payload path ran, but visual lock-screen/banner rendering still depends on iOS attachment download and presentation rules.
+- Inspect `getDisplayedNotifications()` for `ios.attachments` metadata. This can include failed downloads and entries the extension never attempted. Native-only content may have no such metadata. iOS controls presentation.
 
 ### `handleFcmMessage` returns `null`
 

@@ -2,7 +2,7 @@
 'use strict';
 
 // The historical plugin build is checked in without a compiler command. Compile
-// the NSE Podfile modules from TypeScript so this fix has no hand-edited JS twin.
+// the NSE modules from TypeScript so this fix has no hand-edited JS twin.
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
@@ -14,6 +14,7 @@ async function main() {
   const output =
     process.argv[2] === '--out-dir' ? path.resolve(process.argv[3]) : path.join(root, 'build');
   for (const name of [
+    'shared/nse/initNseCore',
     'shared/nse/notifeeExtensionFlag',
     'shared/nse/patchPodfile',
     'ios/withNotifyKitIosNsePodfile',

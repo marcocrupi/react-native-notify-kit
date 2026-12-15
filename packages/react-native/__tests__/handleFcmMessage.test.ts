@@ -1205,3 +1205,67 @@ describe('buildFcmNotification', () => {
     expect(displaySpy).toHaveBeenCalledWith(built);
   });
 });
+
+describe('FCM iOS attachment identity', () => {
+  const url = 'https://example.invalid/a.png';
+
+  it.each([
+    [{ identifier: '🌍/α?#' }, '🌍/α?#'],
+    [{ id: '007' }, '007'],
+    [{ id: 'old', identifier: 'public' }, 'public'],
+    [{ id: 'old', identifier: null }, 'old'],
+    [{ id: 'old', identifier: false }, 'old'],
+    [{ id: 'old', identifier: '' }, 'old'],
+    [{ id: 42, identifier: 'public' }, 'public'],
+    [{ identifier: '' }, ''],
+  ] as const)('maps %j through validation to native display', async (fields, id) => {
+    setPlatform('ios');
+    setAppState('active');
+    displaySpy.mockRestore();
+    mockNotifeeNativeModule.displayNotification.mockClear();
+    mockNotifeeNativeModule.displayNotification.mockResolvedValueOnce(undefined);
+    const message = makeMessage({
+      data: {
+        notifee_options: JSON.stringify({
+          _v: 1,
+          id: 'notice',
+          title: 'Title',
+          body: 'Body',
+          ios: {
+            attachments: [
+              { url, ...fields },
+              { url: url + '?b', identifier: 'second' },
+            ],
+          },
+        }),
+      },
+    });
+    const expected = [
+      { url, id },
+      { url: url + '?b', id: 'second' },
+    ];
+    expect(apiModule.buildFcmNotification(message)?.ios?.attachments).toEqual(expected);
+    expect(await apiModule.handleFcmMessage(message)).toBe('notice');
+    expect(mockNotifeeNativeModule.displayNotification).toHaveBeenCalledTimes(1);
+    expect(mockNotifeeNativeModule.displayNotification.mock.calls[0][0].ios.attachments).toEqual(
+      expected.map(a => ({ ...a, thumbnailHidden: false })),
+    );
+  });
+
+  it('ignores malformed aliases without coercing them or skipping a valid URL', () => {
+    setPlatform('ios');
+    const message = makeMessage({
+      data: {
+        notifee_options: JSON.stringify({
+          _v: 1,
+          ios: { attachments: [{ url, id: 0, identifier: {} }, { url }, { url, id: null }] },
+        }),
+      },
+    });
+    expect(apiModule.buildFcmNotification(message)?.ios?.attachments).toEqual([
+      { url },
+      { url },
+      { url },
+    ]);
+  });
+});

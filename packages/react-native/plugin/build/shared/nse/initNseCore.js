@@ -1,33 +1,24 @@
 'use strict';
-
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.DEFAULT_NSE_CURRENT_PROJECT_VERSION = exports.DEFAULT_NSE_MARKETING_VERSION = void 0;
+exports.validateNseTargetName = validateNseTargetName;
+exports.validateNseBundleSuffix = validateNseBundleSuffix;
+exports.deriveNseBundleIdentifier = deriveNseBundleIdentifier;
+exports.renderNotificationServiceSwift = renderNotificationServiceSwift;
+exports.renderNseInfoPlist = renderNseInfoPlist;
+exports.renderNseEntitlementsPlist = renderNseEntitlementsPlist;
 const NSE_TARGET_NAME_PATTERN = /^[A-Za-z0-9_\-.]+$/;
 const NSE_BUNDLE_SUFFIX_PATTERN = /^\.[A-Za-z0-9\-.]+$/;
-
 const PRODUCT_BUNDLE_IDENTIFIER_PLACEHOLDER = '$(PRODUCT_BUNDLE_IDENTIFIER:default)';
-const DEFAULT_NSE_MARKETING_VERSION = '1.0';
-const DEFAULT_NSE_CURRENT_PROJECT_VERSION = '1';
-
+exports.DEFAULT_NSE_MARKETING_VERSION = '1.0';
+exports.DEFAULT_NSE_CURRENT_PROJECT_VERSION = '1';
 const NOTIFICATION_SERVICE_SWIFT = String.raw`import Foundation
 import UserNotifications
 import RNNotifeeCore
 
-private func nseLog(_ message: String) {
-  NSLog("[NotifyKitNSE] %@", message)
-}
-
-private func requestedAttachmentURLs(from userInfo: [AnyHashable: Any]) -> [String] {
-  guard let serializedOptions = userInfo["notifee_options"] as? String,
-        let data = serializedOptions.data(using: .utf8),
-        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let ios = json["ios"] as? [String: Any],
-        let attachments = ios["attachments"] as? [[String: Any]] else {
-    return []
-  }
-
-  return attachments.compactMap { attachment in
-    attachment["url"] as? String
-  }
-}
+#if DEBUG
+import os.log
+#endif
 
 class NotificationService: UNNotificationServiceExtension {
   var contentHandler: ((UNNotificationContent) -> Void)?
@@ -47,18 +38,12 @@ class NotificationService: UNNotificationServiceExtension {
     self.bestAttemptContent = mutableContent
     deliveryLock.unlock()
 
-    let requestedAttachmentUrls = requestedAttachmentURLs(from: request.content.userInfo)
-
-    nseLog(
-      "didReceive id=\(request.identifier) title=\(request.content.title) " +
-        "hasNotifeeOptions=\(request.content.userInfo["notifee_options"] != nil) " +
-        "requestedAttachments=\(requestedAttachmentUrls.count) " +
-        "urls=\(requestedAttachmentUrls.joined(separator: ","))"
-    )
+    #if DEBUG
+    os_log("[NotifyKitNSE] didReceive")
+    #endif
 
     guard let bestAttemptContent = mutableContent else {
-      nseLog("mutableCopy failed for id=\(request.identifier); delivering original content")
-      deliverOnce(request.content)
+      deliverOnce(request.content, reason: .copyFailed)
       return
     }
 
@@ -66,18 +51,16 @@ class NotificationService: UNNotificationServiceExtension {
       request,
       with: bestAttemptContent,
       withContentHandler: { [weak self] content in
-        let deliveredAttachmentIds = content.attachments.map(\.identifier).joined(separator: ",")
-        nseLog(
-          "contentHandler id=\(request.identifier) title=\(content.title) " +
-            "deliveredAttachments=\(content.attachments.count) " +
-            "identifiers=\(deliveredAttachmentIds)"
-        )
-        self?.deliverOnce(content)
+        self?.deliverOnce(content, reason: .completed)
       }
     )
   }
 
-  private func deliverOnce(_ content: UNNotificationContent) {
+  private enum DeliveryReason {
+    case completed, copyFailed, expired
+  }
+
+  private func deliverOnce(_ content: UNNotificationContent, reason: DeliveryReason) {
     var handler: ((UNNotificationContent) -> Void)?
 
     deliveryLock.lock()
@@ -89,7 +72,16 @@ class NotificationService: UNNotificationServiceExtension {
     }
     deliveryLock.unlock()
 
-    handler?(content)
+    guard let handler = handler else { return }
+    #if DEBUG
+    switch reason {
+    case .completed: os_log("[NotifyKitNSE] contentHandler")
+    case .copyFailed: os_log("[NotifyKitNSE] mutableCopy failed")
+    case .expired: os_log("[NotifyKitNSE] serviceExtensionTimeWillExpire")
+    }
+    os_log("[NotifyKitNSE] attachments=%{public}ld", content.attachments.count)
+    #endif
+    handler(content)
   }
 
   override func serviceExtensionTimeWillExpire() {
@@ -98,17 +90,11 @@ class NotificationService: UNNotificationServiceExtension {
     deliveryLock.unlock()
 
     if let bestAttemptContent = content {
-      nseLog(
-        "serviceExtensionTimeWillExpire id=\(bestAttemptContent.userInfo["gcm.message_id"] ?? "n/a") " +
-          "title=\(bestAttemptContent.title) " +
-          "deliveredAttachments=\(bestAttemptContent.attachments.count)"
-      )
-      deliverOnce(bestAttemptContent)
+      deliverOnce(bestAttemptContent, reason: .expired)
     }
   }
 }
 `;
-
 const NSE_INFO_PLIST_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -139,7 +125,6 @@ const NSE_INFO_PLIST_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `;
-
 const NSE_ENTITLEMENTS_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -147,7 +132,6 @@ const NSE_ENTITLEMENTS_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `;
-
 function validateNseTargetName(targetName) {
   if (!NSE_TARGET_NAME_PATTERN.test(targetName)) {
     throw new Error(
@@ -156,7 +140,6 @@ function validateNseTargetName(targetName) {
     );
   }
 }
-
 function validateNseBundleSuffix(bundleSuffix) {
   if (!NSE_BUNDLE_SUFFIX_PATTERN.test(bundleSuffix)) {
     throw new Error(
@@ -164,67 +147,44 @@ function validateNseBundleSuffix(bundleSuffix) {
     );
   }
 }
-
 function deriveNseBundleIdentifier(parentBundleId, suffix, parentTargetName) {
   if (!parentBundleId) {
     return `${PRODUCT_BUNDLE_IDENTIFIER_PLACEHOLDER}${suffix}`;
   }
-
   if (!parentBundleId.includes('$(') && !parentBundleId.includes('${')) {
     return parentBundleId + suffix;
   }
-
   const expandedBundleId = expandKnownBundleIdVariables(parentBundleId, parentTargetName);
   if (expandedBundleId && !expandedBundleId.includes('$(') && !expandedBundleId.includes('${')) {
     return expandedBundleId + suffix;
   }
-
   return `${PRODUCT_BUNDLE_IDENTIFIER_PLACEHOLDER}${suffix}`;
 }
-
 function renderNotificationServiceSwift() {
   return NOTIFICATION_SERVICE_SWIFT;
 }
-
 function renderNseInfoPlist(options) {
-  const marketingVersion = options.marketingVersion ?? DEFAULT_NSE_MARKETING_VERSION;
+  const marketingVersion = options.marketingVersion ?? exports.DEFAULT_NSE_MARKETING_VERSION;
   const currentProjectVersion =
-    options.currentProjectVersion ?? DEFAULT_NSE_CURRENT_PROJECT_VERSION;
-
+    options.currentProjectVersion ?? exports.DEFAULT_NSE_CURRENT_PROJECT_VERSION;
   return NSE_INFO_PLIST_TEMPLATE.replace(/\{\{TARGET_NAME\}\}/g, options.targetName)
     .replace(/\{\{MARKETING_VERSION\}\}/g, marketingVersion)
     .replace(/\{\{CURRENT_PROJECT_VERSION\}\}/g, currentProjectVersion);
 }
-
 function renderNseEntitlementsPlist() {
   return NSE_ENTITLEMENTS_PLIST;
 }
-
 function expandKnownBundleIdVariables(bundleId, parentTargetName) {
   if (!parentTargetName) {
     return null;
   }
-
   const normalizedTargetName = toRfc1034Identifier(parentTargetName);
-
   return bundleId
     .replace(/\$\((?:PRODUCT_NAME|TARGET_NAME):rfc1034identifier\)/g, normalizedTargetName)
     .replace(/\$\{(?:PRODUCT_NAME|TARGET_NAME):rfc1034identifier\}/g, normalizedTargetName)
     .replace(/\$\((?:PRODUCT_NAME|TARGET_NAME)\)/g, parentTargetName)
     .replace(/\$\{(?:PRODUCT_NAME|TARGET_NAME)\}/g, parentTargetName);
 }
-
 function toRfc1034Identifier(value) {
   return value.replace(/[^A-Za-z0-9.-]/g, '-');
 }
-
-module.exports = {
-  DEFAULT_NSE_CURRENT_PROJECT_VERSION,
-  DEFAULT_NSE_MARKETING_VERSION,
-  deriveNseBundleIdentifier,
-  renderNotificationServiceSwift,
-  renderNseEntitlementsPlist,
-  renderNseInfoPlist,
-  validateNseBundleSuffix,
-  validateNseTargetName,
-};

@@ -575,3 +575,80 @@ describe('validateInput — defensive type guards', () => {
     ).toThrow(/'options.collapseKey' must be a non-empty string/);
   });
 });
+
+describe('buildNotifyKitPayload — iOS attachment identity', () => {
+  const url = 'https://example.invalid/map.png';
+  const build = (attachments: unknown[]) =>
+    buildNotifyKitPayload(
+      base({
+        notification: {
+          id: 'notice',
+          title: 'Title',
+          body: 'Body',
+          ios: { attachments: attachments as { url: string; identifier?: string }[] },
+        },
+      }),
+    );
+
+  it('keeps the v1 JSON unchanged on both transports, including optional and extra fields', () => {
+    const attachments = [
+      { url },
+      { url, identifier: undefined },
+      { url, identifier: '' },
+      { url, identifier: ' ' },
+      { url, identifier: '007' },
+      { url, identifier: '🌍/α?#', id: 'legacy', thumbnailClippingRect: { x: 0 } },
+      { url, identifier: '🌍/α?#', extra: false },
+    ];
+    attachments.forEach(a => Object.freeze(a));
+    Object.freeze(attachments);
+    const before = JSON.stringify(attachments);
+    const output = build(attachments);
+    const blob = output.apns.payload.notifee_options;
+    expect(output.data.notifee_options).toBe(blob);
+    expect(JSON.parse(blob)).toEqual({
+      _v: 1,
+      id: 'notice',
+      title: 'Title',
+      body: 'Body',
+      ios: { attachments: JSON.parse(before) },
+    });
+    expect(JSON.stringify(attachments)).toBe(before);
+  });
+
+  it.each([null, false, 0, 1, [], {}, NaN, Symbol('ignored')].map(identifier => ({ identifier })))(
+    'reports the invalid identifier with its index for $identifier',
+    ({ identifier }) => {
+      const bad = Object.freeze({ url, identifier });
+      expect(() => build([{ url }, bad])).toThrow(
+        new Error(
+          '[react-native-notify-kit/server] iOS: notification.ios.attachments[1].identifier must be a string when provided',
+        ),
+      );
+      expect(bad.identifier).toBe(identifier);
+    },
+  );
+
+  it('rejects array entries even if they have a url property that JSON would discard', () => {
+    expect(() => build([Object.assign([], { url })])).toThrow(
+      new Error(
+        "[react-native-notify-kit/server] iOS: each attachment must be an object with a string 'url' field",
+      ),
+    );
+  });
+
+  it('ignores extra properties on the array itself, even if they shadow array methods', () => {
+    const attachments = Object.assign([{ url }], { entries: false });
+    expect(JSON.parse(build(attachments).apns.payload.notifee_options).ios.attachments).toEqual([
+      { url },
+    ]);
+  });
+
+  it('checks each URL before its identifier', () => {
+    expect(() => build([{ url: 'http://example.invalid', identifier: false }])).toThrow(
+      new Error(
+        '[react-native-notify-kit/server] iOS: iOS attachments require https:// URLs. Got: http://example.invalid',
+      ),
+    );
+  });
+});

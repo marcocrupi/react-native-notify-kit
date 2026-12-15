@@ -623,7 +623,7 @@ export interface IOSInput {
  */
 export interface IOSNotificationAttachment {
   /**
-   * A optional unique identifier of the attachment.
+   * An optional identifier for this local attachment. Use `identifier` in Server SDK payloads.
    * If no `id` is provided, a unique id is created for you.
    */
   id?: string;

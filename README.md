@@ -444,6 +444,8 @@ npx react-native-notify-kit init-nse
 cd ios && pod install
 ```
 
+For remote attachments, set `notification.ios.attachments[0].identifier` in the Server SDK. Rebuild the extension with the updated helper to preserve that name. Older extensions may assign a different identifier. For local notifications use `ios.attachments[].id`. Attachment metadata in JavaScript describes the request and does not confirm delivery.
+
 The CLI creates a Swift extension (`NotifyKitNSE` by default) and wires its build dependency and PlugIns copy phase in Xcode. Open the workspace, verify signing and build the app. For Expo CNG, use the config plugin. Swift Package Manager has a separate [manual setup](#swift-package-manager-notification-service-extension).
 
 In a bare CocoaPods project the app and extension are **separate top-level targets**. The extension declares `RNNotifeeCore` directly. With `$NotifeeExtension = true` before autolinking, the app receives the same core through `RNNotifee`. Each process needs one core and helper. Keep React Native in the app. `$NotifeeCoreFromSources` is a separate development configuration.

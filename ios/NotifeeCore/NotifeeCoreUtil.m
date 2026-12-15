@@ -225,14 +225,14 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
       if (NotifeeCoreIsRemoteURLString(urlString)) {
         [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
       }
-      NSLog(@"NotifeeCore: Failed to create attachment: %@", error);
+      NSLog(@"NotifeeCore: Failed to create attachment");
       return nil;
     }
 
     return attachment;
   }
 
-  NSLog(@"NotifeeCore: Unable to resolve url for attachment: %@", attachmentDict);
+  NSLog(@"NotifeeCore: Unable to resolve attachment URL");
   return nil;
 }
 
@@ -292,7 +292,7 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
                                                                        error:&error];
 
     if (error) {
-      NSLog(@"NotifeeCore: Failed to download attachement with URL %@: %@", urlString, error);
+      NSLog(@"NotifeeCore: Failed to download attachment");
       return nil;
     }
 
@@ -304,24 +304,19 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
         [NotifeeCoreNSURLSession fileExtensionFromSuggestedFilename:suggestedFilename];
 
     if (fileExtension.length == 0) {
-      NSLog(@"NotifeeCore: Failed to determine file extension for attachment "
-            @"with URL %@ and suggested filename %@",
-            urlString, suggestedFilename);
+      NSLog(@"NotifeeCore: Failed to determine attachment file extension");
       return nil;
     }
 
     NSString *localFilePath = [tempDestination stringByAppendingString:fileExtension];
     if (![fileManager moveItemAtPath:tempDestination toPath:localFilePath error:&error]) {
-      NSLog(@"NotifeeCore: Failed to move attachment: %@", error);
+      NSLog(@"NotifeeCore: Failed to move attachment");
       return nil;
     }
     ownsStaging = NO;
     return [NSURL fileURLWithPath:localFilePath];
   } @catch (NSException *exception) {
-    NSLog(@"NotifeeCore: An exception occured while attempting to download "
-          @"attachment with URL %@: "
-          @"%@",
-          urlString, exception);
+    NSLog(@"NotifeeCore: Exception during attachment download");
     return nil;
   } @finally {
     if (ownsStaging) [NSFileManager.defaultManager removeItemAtPath:tempDestination error:NULL];
@@ -343,16 +338,22 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
     options[UNNotificationAttachmentOptionsThumbnailHiddenKey] = optionsDict[@"thumbnailHidden"];
   }
 
-  if (optionsDict[@"thumbnailClippingRect"] != nil) {
+  if ([optionsDict[@"thumbnailClippingRect"] isKindOfClass:NSDictionary.class]) {
     NSDictionary *area = optionsDict[@"thumbnailClippingRect"];
     NSNumber *x = area[@"x"];
     NSNumber *y = area[@"y"];
     NSNumber *width = area[@"width"];
     NSNumber *height = area[@"height"];
-    CGRect areaRect =
-        CGRectMake([x doubleValue], [y doubleValue], [width doubleValue], [height doubleValue]);
-    options[UNNotificationAttachmentOptionsThumbnailClippingRectKey] =
-        (__bridge id _Nullable)(CGRectCreateDictionaryRepresentation(areaRect));
+    // Hand-crafted payloads bypass the JS validator. Preserve omitted coordinates.
+    if ((!x || [x respondsToSelector:@selector(doubleValue)]) &&
+        (!y || [y respondsToSelector:@selector(doubleValue)]) &&
+        (!width || [width respondsToSelector:@selector(doubleValue)]) &&
+        (!height || [height respondsToSelector:@selector(doubleValue)])) {
+      CGRect areaRect =
+          CGRectMake([x doubleValue], [y doubleValue], [width doubleValue], [height doubleValue]);
+      options[UNNotificationAttachmentOptionsThumbnailClippingRectKey] =
+          (__bridge_transfer id _Nullable)(CGRectCreateDictionaryRepresentation(areaRect));
+    }
   }
 
   if (optionsDict[@"thumbnailTime"] != nil) {

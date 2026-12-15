@@ -14,6 +14,10 @@ When a notification is collapsed, a thumbnail will be shown in the notification,
 
 For local notifications, Notify Kit keeps successfully resolved attachments. The Notification Service Extension (NSE) tries only the first entry in `ios.attachments`. iOS controls which media appear.
 
+Use a distinct `id` per local attachment to correlate files. The library does not deduplicate repeated names. For the Server SDK use [`identifier`](/fcm-mode#validation-rules). The extension attempts only the first entry even if that file fails.
+
+Displayed and pending notifications, initial interactions and events can carry the original attachment options, including entries that failed. They do not enumerate native attachment files. Missing options do not establish that the notification had no media.
+
 To add attachments, provide an `attachments` array to the `ios` object:
 
 ```js

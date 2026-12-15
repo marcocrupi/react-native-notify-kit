@@ -193,6 +193,8 @@ To request NSE processing, send an alert with a title and body and set `mutable-
 }
 ```
 
+For a custom name, set `identifier` on the first attachment. When a legacy payload also supplies a nonempty string `id`, the extension uses that name. See [FCM Mode](/fcm-mode#validation-rules) for the client mapping.
+
 This manual example passes `notifee_options` as an object. The helper also accepts the JSON string produced by the Server SDK. The app's notification center delegate handles foreground presentation. See the [FCM Mode client settings](/fcm-mode#client-api-reference) for foreground display. If both `ios.attachments` and a top-level `image` are present, `ios.attachments` takes precedence.
 
 Alternatively you can mutate `bestAttemptContent.userInfo[@"notifee_options"]` from inside `didReceiveNotificationRequest` before handing off to `NotifeeExtensionHelper`:

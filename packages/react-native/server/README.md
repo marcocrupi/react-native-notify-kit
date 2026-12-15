@@ -31,7 +31,7 @@ const message = buildNotifyKitPayload({
     ios: {
       sound: 'default',
       interruptionLevel: 'timeSensitive',
-      attachments: [{ url: 'https://cdn.example.com/map.png' }],
+      attachments: [{ url: 'https://cdn.example.com/map.png', identifier: 'map' }],
     },
   },
   options: {
@@ -70,34 +70,19 @@ Returns the JSON-serialized `notifee_options` blob: `{ _v: 1, id?, title, body, 
 
 ### Types
 
-All types are re-exported from the server SDK:
+The Server SDK exports these types. Derive the attachment type from the iOS configuration.
 
 ```ts
 import type {
-  // Input
   NotifyKitPayloadInput,
+  NotifyKitPayloadOutput,
   NotifyKitNotification,
   NotifyKitOptions,
   NotifyKitAndroidConfig,
   NotifyKitIosConfig,
-  NotifyKitPressAction,
-  NotifyKitAndroidAction,
-  NotifyKitAndroidStyle,
-  NotifyKitIosAttachment,
-  NotifyKitIosInterruptionLevel,
-
-  // Output
-  NotifyKitPayloadOutput,
-  NotifyKitAndroidOutput,
-  NotifyKitApnsOutput,
-  NotifyKitApnsAps,
-  NotifyKitApnsHeaders,
-  NotifyKitApnsPayload,
-  ApnsInterruptionLevel,
-
-  // Blob
-  SerializedNotifeeOptions,
 } from 'react-native-notify-kit/server';
+
+type NotifyKitIosAttachment = NonNullable<NotifyKitIosConfig['attachments']>[number];
 ```
 
 Full type definitions are in [`docs/fcm-mode.mdx#server-sdk-reference`](../../../docs/fcm-mode.mdx#server-sdk-reference).
@@ -105,7 +90,7 @@ Full type definitions are in [`docs/fcm-mode.mdx#server-sdk-reference`](../../..
 ## Behavior
 
 - **Android** messages are delivered **data-only** — the FCM SDK never auto-displays them. The client handler owns rendering.
-- **iOS** messages use APNs alert delivery with `mutable-content: 1`, so the Notification Service Extension always activates and reads `notifee_options`.
+- **iOS** messages use APNs alert delivery with `mutable-content: 1`, so the Notification Service Extension can read `notifee_options`. Delivery and extension execution depend on iOS.
 - All payloads carry a `_v: 1` version field in `notifee_options` for forward compatibility.
 - `notification.id` is preserved in `notifee_options` as the public NotifyKit identity for display, events, readback, and cancel. Collapse is separate: the effective transport key is `options.collapseKey ?? notification.id`, or omitted when both are absent. Transport coalescing does not guarantee replacement of a notification already delivered. See [identity and collapse](../../../docs/fcm-mode.mdx#notification-identity-and-transport-collapse).
 - If the serialized payload approaches FCM's 4 KB limit, a `console.warn` is emitted (non-fatal). The exact byte count is also available via `output.sizeBytes` — non-enumerable, so it doesn't serialize into the FCM wire payload.
@@ -119,14 +104,14 @@ All validation happens synchronously in `buildNotifyKitPayload`. Errors thrown a
 - `notification.data` values must be strings (use `JSON.stringify` for complex values).
 - `notifee_options` and `notifee_data` are reserved and rejected in user `data`.
 - `options.ttl` must be a **positive** integer in seconds (zero is rejected — omit to use FCM default).
-- iOS attachments require `https://` URLs.
+- Each iOS attachment must be an object with a string `url` starting with `https://`. The optional `identifier` must be a string when defined. Omit it for automatic naming. The extension attempts only the first entry. Rebuild the extension with the updated helper to preserve a custom name from this SDK.
 - `options.iosBadgeCount` must be a non-negative integer.
 - The effective APNs collapse ID (`options.collapseKey ?? notification.id`) must be at most **64 UTF-8 bytes**; a separate valid `collapseKey` does not impose this limit on `notification.id`.
 - Android body `pressAction` accepts absence, explicit `null`, or a supported object. Actions require a `title` and press action; `input: false` is rejected for new payloads.
 
 ## Limitations
 
-- **Limited deep runtime validation of `notification.android` / `notification.ios` sub-objects.** The Server SDK validates `android.circularLargeIcon`, the supported Android style shape and fields, body and action press actions, action icons and inputs, alongside checks such as iOS attachment URLs and duplicate Android action IDs. Other nested fields (`channelId`, `smallIcon`, `color`, `sound`, `categoryId`, etc.) rely on TypeScript structural typing. JavaScript consumers bypassing TypeScript should validate them. Broader deep runtime validation is planned.
+- **Limited deep runtime validation of `notification.android` / `notification.ios` sub-objects.** The Server SDK validates `android.circularLargeIcon`, the supported Android style shape and fields, body and action press actions, action icons and inputs, alongside checks such as duplicate Android action IDs, iOS attachment URLs and attachment identifiers. Other nested fields (`channelId`, `smallIcon`, `color`, `sound`, `categoryId`, etc.) rely on TypeScript structural typing. JavaScript consumers bypassing TypeScript should validate them. Broader deep runtime validation is planned.
 - **Style types are limited to `BIG_TEXT` and `BIG_PICTURE`.** `MESSAGING`, `INBOX`, and `CALL` styles are available via the client `displayNotification` but not yet wired through the server SDK — their richer schemas (person avatars, reply actions) need forward-compatible versioning before the wire contract is frozen.
 - **FCM 4 KB hard limit.** The serialized message is capped at 4 KB by FCM. The SDK warns at ~3500 bytes — reduce `data` keys or body length, or switch to a nudge-then-fetch pattern for large payloads.
 

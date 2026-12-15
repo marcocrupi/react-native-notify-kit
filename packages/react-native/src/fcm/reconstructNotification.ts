@@ -294,8 +294,13 @@ function buildIosConfig(raw: Record<string, unknown>): NotificationIOS {
         const mapped: { id?: string; url: string } = {
           url: att.url as string,
         };
-        if (typeof att.identifier === 'string') {
-          mapped.id = att.identifier;
+        // Keep the public FCM identifier authoritative on the JS path. A
+        // usable legacy id can fill in for a missing, malformed or empty one.
+        const identifier = typeof att.identifier === 'string' ? att.identifier : undefined;
+        if (!identifier && typeof att.id === 'string' && att.id.length > 0) {
+          mapped.id = att.id;
+        } else if (identifier !== undefined) {
+          mapped.id = identifier;
         }
         return mapped;
       });

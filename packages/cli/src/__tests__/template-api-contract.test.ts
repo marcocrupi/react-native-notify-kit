@@ -45,13 +45,25 @@ describe('Check 1 — Template ↔ ObjC API contract', () => {
   });
 
   it('Swift template routes delivery paths through deliverOnce', () => {
-    expect(template).toContain('private func deliverOnce(_ content: UNNotificationContent)');
-    expect(template).toContain('self?.deliverOnce(content)');
-    expect(template).toContain('deliverOnce(request.content)');
-    expect(template).toContain('deliverOnce(bestAttemptContent)');
+    expect(template).toContain(
+      'private func deliverOnce(_ content: UNNotificationContent, reason: DeliveryReason)',
+    );
+    expect(template).toContain('self?.deliverOnce(content, reason: .completed)');
+    expect(template).toContain('deliverOnce(request.content, reason: .copyFailed)');
+    expect(template).toContain('deliverOnce(bestAttemptContent, reason: .expired)');
     expect(template).not.toContain('self?.contentHandler?(content)');
     expect(template).not.toContain('contentHandler(bestAttemptContent)');
     expect(template).not.toContain('contentHandler(request.content)');
+  });
+
+  it('logs only static phases and the actual count in debug builds', () => {
+    expect(template).not.toMatch(/NSLog|userInfo|identifier|title|\.url|\.body/);
+    const release = template.replace(/#if DEBUG[\s\S]*?#endif/g, '');
+    expect(release).not.toContain('os_log');
+    expect(template).toContain(
+      'os_log("[NotifyKitNSE] attachments=%{public}ld", content.attachments.count)',
+    );
+    expect(template.indexOf('guard let handler')).toBeLessThan(template.indexOf('switch reason'));
   });
 
   it('Swift template clears retained delivery state after delivery', () => {

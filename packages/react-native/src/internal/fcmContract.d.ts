@@ -83,6 +83,7 @@ export type NotifyKitAndroidConfig = {
 
 export type NotifyKitIosAttachment = {
   url: string;
+  /** Attachment name on the wire. Maps to id for local display. */
   identifier?: string;
 };
 

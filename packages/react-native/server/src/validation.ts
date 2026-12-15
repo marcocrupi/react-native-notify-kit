@@ -260,16 +260,24 @@ export function validateInput(input: NotifyKitPayloadInput): void {
     if (!Array.isArray(attachments)) {
       throw err('iOS', "'notification.ios.attachments' must be an array");
     }
-    for (const attachment of attachments) {
+    for (let index = 0; index < attachments.length; index++) {
+      const attachment = attachments[index];
       if (
         attachment === null ||
         typeof attachment !== 'object' ||
+        Array.isArray(attachment) ||
         typeof attachment.url !== 'string'
       ) {
         throw err('iOS', "each attachment must be an object with a string 'url' field");
       }
       if (!attachment.url.startsWith('https://')) {
         throw err('iOS', `iOS attachments require https:// URLs. Got: ${attachment.url}`);
+      }
+      if (attachment.identifier !== undefined && typeof attachment.identifier !== 'string') {
+        throw err(
+          'iOS',
+          `notification.ios.attachments[${index}].identifier must be a string when provided`,
+        );
       }
     }
   }

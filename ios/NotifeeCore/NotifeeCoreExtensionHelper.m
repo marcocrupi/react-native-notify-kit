@@ -186,23 +186,15 @@ static BOOL IsFcmTransportKey(NSString *key) {
 }
 
 - (NSDictionary *)attachmentDictionaryFromOptions:(NSMutableDictionary *)options {
-  NSMutableDictionary *attachmentDict = [NSMutableDictionary new];
-
-  if (options[@"ios"] != nil && options[@"ios"][@"attachments"] != nil &&
-      [options[@"ios"][@"attachments"] isKindOfClass:[NSArray class]] &&
-      [options[@"ios"][@"attachments"] count] != 0) {
-    attachmentDict = options[@"ios"][@"attachments"][0];
+  id attachments = options[@"ios"][@"attachments"];
+  id first = [attachments isKindOfClass:NSArray.class] ? [attachments firstObject] : nil;
+  if ([first isKindOfClass:NSDictionary.class] && [first count] != 0) {
+    return first;
   }
 
-  // Check if image url is in payload and parse it if attachmentDict is empty
-  NSString *currentImageURL = options[kPayloadOptionsImageURLName];
-  if ([attachmentDict count] == 0 && ![currentImageURL isEqual:[NSNull null]] &&
-      currentImageURL.length > 1) {
-    // make into an attachment dict
-    attachmentDict[@"url"] = currentImageURL;
-  }
-
-  return attachmentDict;
+  // JSON dictionaries may be immutable. Keep the original payload intact.
+  NSString *image = options[kPayloadOptionsImageURLName];
+  return [image isKindOfClass:NSString.class] && image.length > 1 ? @{@"url" : image} : @{};
 }
 
 - (void)startOrchestrationWithOptions:(NSMutableDictionary *)options {
@@ -300,9 +292,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
     UNNotificationContent *updatedContent =
         [contentForProvider contentByUpdatingWithProvider:intent error:&error];
     if (error) {
-      NSLog(@"NotifeeCoreExtensionHelper: Could not update notification "
-            @"content: %@",
-            error);
+      NSLog(@"NotifeeCoreExtensionHelper: Could not update notification");
       [self completeCommunicationWithContent:nil];
       return;
     }
@@ -311,11 +301,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
     [self completeCommunicationWithContent:[updatedContent mutableCopy]];
 
     [interaction donateInteractionWithCompletion:^(NSError *error) {
-      if (error)
-        NSLog(@"NotifeeCoreExtensionHelper: Could not donate interaction for "
-              @"communication "
-              @"notification: %@",
-              error);
+      if (error) NSLog(@"NotifeeCoreExtensionHelper: Could not donate interaction");
     }];
   } else {
     // Skip, Communication notifications not supported on iOS 15
@@ -476,27 +462,19 @@ static BOOL IsFcmTransportKey(NSString *key) {
                                                       error:&error];
 
     if (error != nil) {
-      NSLog(@"NotifeeCoreExtensionHelper: Could not parse notifee_options "
-            @"JSON: %@",
-            error);
+      NSLog(@"NotifeeCoreExtensionHelper: Could not parse notifee_options");
       return nil;
     }
 
     if (![jsonObject isKindOfClass:[NSDictionary class]]) {
-      NSLog(@"NotifeeCoreExtensionHelper: Ignoring notifee_options JSON "
-            @"because it is not a "
-            @"dictionary: %@",
-            NSStringFromClass([jsonObject class]));
+      NSLog(@"NotifeeCoreExtensionHelper: Ignoring notifee_options JSON");
       return nil;
     }
 
     return [jsonObject mutableCopy];
   }
 
-  NSLog(@"NotifeeCoreExtensionHelper: Ignoring notifee_options because it is "
-        @"not a dictionary "
-        @"or JSON string: %@",
-        NSStringFromClass([payload class]));
+  NSLog(@"NotifeeCoreExtensionHelper: Ignoring notifee_options");
   return nil;
 }
 
@@ -554,7 +532,14 @@ static BOOL IsFcmTransportKey(NSString *key) {
 - (void)loadAttachment:(NSDictionary *)attachmentDict
      completionHandler:(BOOL (^)(UNNotificationAttachment *))completionHandler {
   @try {
-    NSString *attachmentIdentifier = attachmentDict[@"id"];
+    // Keep the legacy native key when usable. Server SDK payloads use identifier.
+    NSString *attachmentIdentifier =
+        [attachmentDict[@"id"] isKindOfClass:NSString.class] ? attachmentDict[@"id"] : nil;
+    NSString *identifier = attachmentDict[@"identifier"];
+    if (!attachmentIdentifier.length && [identifier isKindOfClass:NSString.class] &&
+        identifier.length) {
+      attachmentIdentifier = identifier;
+    }
     NSURL *attachmentURL = [NSURL URLWithString:attachmentDict[@"url"]];
 
     // NSE has a ~30-second budget before iOS calls
@@ -573,7 +558,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
                                 ?: NotifeeCoreDownloadedFileError(temporaryFileLocation.path, response);
             if (error) {
               // Foundation owns the temporary file until a successful move.
-              NSLog(@"NotifeeCoreExtensionHelper: Media download failed: %@", error);
+              NSLog(@"NotifeeCoreExtensionHelper: Media download failed");
               completionHandler(nil);
               return;
             }
@@ -583,7 +568,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
             NSURL *localURL = [NSURL
                 fileURLWithPath:[temporaryFileLocation.path stringByAppendingString:fileExtension]];
             if (![fileManager moveItemAtURL:temporaryFileLocation toURL:localURL error:&error]) {
-              NSLog(@"NotifeeCoreExtensionHelper: Failed to move attachment: %@", error);
+              NSLog(@"NotifeeCoreExtensionHelper: Failed to move attachment");
               completionHandler(nil);
               return;
             }
@@ -598,7 +583,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
                 ([response isKindOfClass:NSHTTPURLResponse.class] &&
                  !NotifeeCoreReadableAttachment(localURL, attachment.type))) {
               [fileManager removeItemAtURL:localURL error:NULL];
-              NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@", error);
+              NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment");
               completionHandler(nil);
               return;
             }
@@ -610,9 +595,7 @@ static BOOL IsFcmTransportKey(NSString *key) {
           }] resume];
     [session finishTasksAndInvalidate];
   } @catch (NSException *exception) {
-    NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment: %@, error "
-          @"%@",
-          attachmentDict, exception.reason);
+    NSLog(@"NotifeeCoreExtensionHelper: Failed to create attachment");
     completionHandler(nil);
   }
 }
