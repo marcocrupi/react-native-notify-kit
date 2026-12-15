@@ -2,8 +2,12 @@
 require 'cocoapods'
 require 'xcodeproj'
 require 'json'
-# Preserve the production podspec branch/file semantics, isolate the RN graph.
-def install_modules_dependencies(spec); end
+# Stub the bridge's RN graph without hiding a request for it from the extension.
+def install_modules_dependencies(spec)
+  return unless spec.name.split('/').first == 'RNNotifeeCore'
+
+  raise "#{spec.name} must not call install_modules_dependencies in the notification extension"
+end
 root, phase = ARGV
 raise 'fixture path required' unless File.basename(File.dirname(root)).start_with?('notifee-issue95-pods-')
 project = Xcodeproj::Project.new(File.join(root, 'Probe.xcodeproj'))

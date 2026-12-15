@@ -55,7 +55,12 @@ for (const placement of ['topLevel', 'cli']) {
       const log = execFileSync(
         process.env.NOTIFEE_TEST_RUBY || 'ruby',
         [path.join(repo, 'ios/NotifeeCoreTests/NsePodOwnershipProbe.rb'), directory, phase],
-        { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+        {
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          // Match React Native's framework detection for this consumer, independent of the shell.
+          env: { ...process.env, USE_FRAMEWORKS: linkage === 'none' ? undefined : linkage },
+        },
       );
       fs.writeFileSync(path.join(directory, 'install.log'), log);
       const result = JSON.parse(fs.readFileSync(path.join(directory, 'ownership.json')));
