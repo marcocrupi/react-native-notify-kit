@@ -59,6 +59,8 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 
 The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0). The fork retains the original `@notifee/react-native` public API.
 
+**10.11.0** adds Swift Package Manager support for iOS Notification Service Extensions and fixes issues with Expo prebuild, CocoaPods setup, badges and notification attachments. Existing nested bare extensions need a [manual Podfile migration](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#migrate-an-existing-bare-cocoapods-extension). [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
+
 **10.10.3** updates development and smoke-test dependencies and adds React Native and Expo compatibility screening and documentation. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
 
 **10.10.2 fixes iOS one-off timestamp triggers ([#97](https://github.com/marcocrupi/react-native-notify-kit/issues/97)).** One-off triggers created with 10.10.2 or later keep their intended delivery time across device time-zone and calendar changes. Reschedule pending one-off triggers created before 10.10.2 to apply the fix.
@@ -512,7 +514,7 @@ Bare React Native apps can install the Notification Service Extension through Sw
 
 - The app target keeps using CocoaPods. NotifyKit does not support React Native's Swift Package Manager mode for the app target. React Native 0.88 and 0.89 do not autolink NotifyKit in that mode: they need a manifest generated with `npx react-native spm scaffold`.
 - `init-nse` and the Expo config plugin only create CocoaPods extensions.
-- The first planned version is `10.11.0`. Use this setup only once both the npm version and its matching Git tag containing the root `Package.swift` are available. Tags through `v10.10.3` have no manifest. The npm package itself excludes the SwiftPM manifest and module maps.
+- SwiftPM support starts with `10.11.0`. Match the installed npm version to the exact Git tag, such as `v10.11.0`. Tags through `v10.10.3` have no manifest. The npm package itself excludes the SwiftPM manifest and module maps.
 - Each process must contain one NotifyKit core. The app gets it from the `RNNotifee` pod and the extension from the `RNNotifeeCore` package product. Never link `RNNotifeeCore` to the app target, and do not also install the `RNNotifeeCore` pod in the extension. Leave `$NotifeeExtension` unset: it makes CocoaPods build an `RNNotifeeCore` pod for the app, with the same module name as the package product.
 
 To set it up:

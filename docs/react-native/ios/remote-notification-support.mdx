@@ -136,7 +136,7 @@ For a new extension, follow step 1 and use the instructions below in place of st
 
 - The app target keeps using CocoaPods. NotifyKit does not support React Native's Swift Package Manager mode for the app target. React Native 0.88 and 0.89 do not autolink NotifyKit in that mode: they need a manifest generated with `npx react-native spm scaffold`.
 - `init-nse` and the Expo config plugin only create CocoaPods extensions.
-- The first planned version is `10.11.0`. Use this setup only once both the npm version and its matching Git tag containing the root `Package.swift` are available. Tags through `v10.10.3` have no manifest. The npm package itself excludes the SwiftPM manifest and module maps.
+- SwiftPM support starts with `10.11.0`. Match the installed npm version to the exact Git tag, such as `v10.11.0`. Tags through `v10.10.3` have no manifest. The npm package itself excludes the SwiftPM manifest and module maps.
 - Each process must contain one NotifyKit core. The app gets it from the `RNNotifee` pod and the extension from the `RNNotifeeCore` package product. Never link `RNNotifeeCore` to the app target, and do not also install the `RNNotifeeCore` pod in the extension. Leave `$NotifeeExtension` unset: it makes CocoaPods build an `RNNotifeeCore` pod for the app, with the same module name as the package product.
 
 1. The package requires Swift tools 5.9 (Xcode 15 or later) and iOS 15.1 or later. Follow any higher requirements of your React Native app.

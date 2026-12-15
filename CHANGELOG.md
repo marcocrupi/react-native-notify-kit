@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [10.11.0] - 2026-12-15
+
 ### Added
 
 - **iOS**: Notification Service Extensions can install NotifyKit through Swift Package Manager. The repository's root `Package.swift` exposes one product, `RNNotifeeCore`, resolved from the exact release tag that matches the npm version. The setup is manual: the app target stays on CocoaPods, `init-nse` and the Expo config plugin still generate CocoaPods extensions, and React Native's Swift Package Manager mode for the app target is not supported. Tags up to `v10.10.3` have no manifest. Thanks to [@yasharAyari](https://github.com/yasharAyari) for the initial implementation in [#104](https://github.com/marcocrupi/react-native-notify-kit/pull/104) ([#103](https://github.com/marcocrupi/react-native-notify-kit/issues/103)).
@@ -17,7 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **iOS CLI** command `init-nse` now resolves the core pod relative to the real iOS project directory when `--ios-path` uses a directory alias.
 - **iOS**: The notification service extension now preserves the first attachment's Server SDK `identifier`. Existing `id` payloads keep working, including when reconstructed by the FCM client.
 - **Server SDK**: `buildNotifyKitPayload` now rejects non-string iOS attachment identifiers and arrays used as attachment objects before serialization.
-
 - **iOS**: `decrementBadgeCount()` now clears the badge when the decrement exceeds the current count. App-wide badge updates reject out-of-range values and integer overflow, and reads fail if the application is unavailable.
 - **iOS**: Notifications skip unreadable downloaded images, recognizably invalid audio or video downloads, and HTTP 206 responses that cannot be verified as complete. Other usable media and notification text are preserved.
 - **iOS**: The notification service extension discards unused attachment and avatar downloads that finish too late, keeping files accepted for delivery.
