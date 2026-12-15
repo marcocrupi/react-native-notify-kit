@@ -36,6 +36,18 @@ static NSInteger kReactNativeNotifeeNotificationTypeDisplayed = 1;
 static NSInteger kReactNativeNotifeeNotificationTypeTrigger = 2;
 static NSInteger kReactNativeNotifeeNotificationTypeAll = 0;
 
+// NSIntegerMax rounds up to 2^63 as a double. Check the exclusive upper bound
+// before conversion, including for callers with an older JS bundle.
+static BOOL validBadgeArgument(double value, double minimum, RCTPromiseRejectBlock reject) {
+  if (value >= minimum && value < -(double)NSIntegerMin) return YES;
+  NSError *error =
+      [NSError errorWithDomain:@"app.notifee.badge"
+                          code:1
+                      userInfo:@{NSLocalizedDescriptionKey : @"Invalid iOS badge value."}];
+  reject(@"invalid-badge", error.localizedDescription, error);
+  return NO;
+}
+
 @implementation NotifeeApiModule {
   // Guarded by @synchronized(self): didReceiveNotifeeCoreEvent: may be called
   // from arbitrary threads (UNUserNotificationCenter callbacks), while
@@ -299,6 +311,7 @@ RCT_EXPORT_MODULE();
 - (void)setBadgeCount:(double)count
               resolve:(RCTPromiseResolveBlock)resolve
                reject:(RCTPromiseRejectBlock)reject {
+  if (!validBadgeArgument(count, 0, reject)) return;
   [NotifeeCore setBadgeCount:(NSInteger)count withBlock:^(NSError *_Nullable error) {
     [self resolve:resolve orReject:reject promiseWithError:error orResult:nil];
   }];
@@ -314,6 +327,7 @@ RCT_EXPORT_MODULE();
 - (void)incrementBadgeCount:(double)incrementBy
                     resolve:(RCTPromiseResolveBlock)resolve
                      reject:(RCTPromiseRejectBlock)reject {
+  if (!validBadgeArgument(incrementBy, 1, reject)) return;
   [NotifeeCore incrementBadgeCount:(NSInteger)incrementBy withBlock:^(NSError *_Nullable error) {
     [self resolve:resolve orReject:reject promiseWithError:error orResult:nil];
   }];
@@ -322,6 +336,7 @@ RCT_EXPORT_MODULE();
 - (void)decrementBadgeCount:(double)decrementBy
                     resolve:(RCTPromiseResolveBlock)resolve
                      reject:(RCTPromiseRejectBlock)reject {
+  if (!validBadgeArgument(decrementBy, 1, reject)) return;
   [NotifeeCore decrementBadgeCount:(NSInteger)decrementBy withBlock:^(NSError *_Nullable error) {
     [self resolve:resolve orReject:reject promiseWithError:error orResult:nil];
   }];

@@ -38,6 +38,20 @@ The iOS 15.1+ host uses one UIKit scene, including when built with the iOS 27 SD
 The app delegate configures Firebase and the React Native factory once. The scene
 owns the window. Debug loads `index` from Metro and Release loads `main.jsbundle`.
 
+When RNFirebase receives a background FCM message before a scene connects, the
+app initializes the React Native host without a window. The handler in `index.js`
+can then run before the first UI mount. The scene reuses the host and passes its
+first URL as a root property because the host already captured its launch options.
+The hook relies on RNFirebase 21.14's internal `RNFBMessagingDidReceiveRemoteNotification`
+notification. Recheck it and the native completion path when updating RNFirebase.
+
+For a [silent update](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app),
+use only synthetic data and `apns.payload.aps.contentAvailable: true` in Firebase Admin.
+Verify the APNs payload contains `content-available: 1` with no alert, badge or sound.
+Use headers `apns-push-type: background` and `apns-priority: 5`. Correlate the native
+fetch callback with the RNFirebase handler and completion before opening the app.
+iOS may delay or skip delivery. An alert processed by the NSE cannot verify this path.
+
 To check native routing, launch the stopped app with
 `notifykit://smoke/run/local-display?id=<unique-id>&callback=<encoded-url>`.
 The first connection passes one URL to React Native as the initial URL. Background
@@ -50,7 +64,14 @@ cannot establish that UIKit delivered the original URL.
 ## Physical iOS FCM qualification
 
 The ordinary app and `scripts/smoke-ios-device-e2e.sh fcm-token` retain standard
-RNFirebase integration. Finding a registration token does not qualify its APNs route.
+RNFirebase integration. The button and URL share an in-flight request. They wait for
+APNs bytes, check them again after fetching FCM and stop after 30 seconds. The token
+URL has no Metro replay. A successful callback only proves local token acquisition.
+Notification authorization, APNs registration, token association and delivery are
+separate checks. In particular, RNFirebase 21.14 selects production in Release even
+when a development profile signs the app. Firebase can also set the token from the
+profile. The first association wins for identical bytes. Check the actual environment
+and use the signed-entitlement qualifier below for controlled delivery tests.
 
 Physical qualification uses a generated driver in an isolated `/tmp` copy:
 

@@ -102,7 +102,8 @@ Notes:
   - fcm-minimal sends only after T0, then verifies installed NSE/device delivery.
   - fcm-ios-attachment: Sends a real FCM ios-attachment push, waits, then verifies displayed notification by id.
   - fcm-ios-attachment: Does not visually verify the attachment.
-  - If devicectl --payload-url does not produce a callback, the wrapper dispatches
+  - fcm-token waits for the native launch callback without replaying the URL.
+  - For other scenarios, if devicectl --payload-url produces no callback, the wrapper dispatches
     the same deep link through the Metro inspector after the fallback delay.
   - launch-url is a launcher-only utility and does not wait for SMOKE:RESULT.
   - SMOKE_CALLBACK_HOST must be reachable from the iPhone; localhost is not used
@@ -443,13 +444,17 @@ function validateCallbackPayload(payload, expected) {
     return { type: 'invalid', reason: `unsupported_status:${String(payload.status)}` };
   }
 
+  if (expected.scenario === 'fcm-token' && payload.status === 'PASS' && payload.tokenPresent !== true) {
+    return { type: 'invalid', reason: 'token_missing' };
+  }
+
   return { type: 'match' };
 }
 
 function createCallbackServer(expected, handleMatchedPayload, handleFatalPayload) {
   return http.createServer((request, response) => {
     const path = new URL(request.url || '/', 'http://smoke.callback').pathname;
-    if (request.method !== 'POST' || path !== '/result') {
+    if (request.method !== 'POST' || path !== (expected.callbackPath || '/result')) {
       response.writeHead(404, { 'Content-Type': 'text/plain' });
       response.end('not found');
       return;
@@ -992,7 +997,12 @@ async function waitCallback(args) {
     id: expectedId || '',
     correlationId: expectedCorrelationId || expectedId || '',
   };
+  // A previous launch may post late to the same port.
+  expected.callbackPath = scenario === 'fcm-token' ? '/result/' + crypto.randomUUID() : '/result';
   const portConfig = parseCallbackPort(callbackPortArg);
+  // The token request may still be waiting for APNs. Replaying the URL would
+  // start another request and could mask a failed native launch.
+  const allowInspector = scenario !== 'fcm-token';
   const fallbackSeconds = parsePositiveInteger(process.env.SMOKE_INSPECTOR_DEEPLINK_FALLBACK_SECONDS, 2);
 
   let finished = false;
@@ -1054,7 +1064,7 @@ async function waitCallback(args) {
     process.exit(EXIT_CONFIG);
   }
 
-  const callbackUrl = `http://${hostForCallbackUrl(callbackHost)}:${actualPort}/result`;
+  const callbackUrl = `http://${hostForCallbackUrl(callbackHost)}:${actualPort}${expected.callbackPath}`;
   const launchUrl = appendCallbackParam(baseUrl, callbackUrl);
   const launchArgs = buildDevicectlLaunchArgs({
     launchTimeoutSeconds,
@@ -1073,13 +1083,13 @@ async function waitCallback(args) {
   console.log(
     `[smoke-ios-device-e2e] launch mode: ${terminateExisting ? 'terminate existing app process before payload URL launch' : 'preserve existing app process; no devicectl --terminate-existing'}`,
   );
-  if (!terminateExisting) {
+  if (allowInspector && !terminateExisting) {
     console.log('[smoke-ios-device-e2e] non-terminating mode: keep the app running from Xcode if attached; Metro inspector may be used if devicectl cannot dispatch the URL.');
   }
-  console.log('[smoke-ios-device-e2e] result capture: HTTP callback POST /result');
+  console.log('[smoke-ios-device-e2e] result capture: HTTP callback POST ' + expected.callbackPath);
   console.log(`[smoke-ios-device-e2e] waiting for callback result ${describeExpected(expected)} timeout=${timeoutSeconds}s`);
 
-  if (fallbackSeconds > 0) {
+  if (allowInspector && fallbackSeconds > 0) {
     preflightMetroInspector(bundleId).then(status => {
       if (status.available) {
         console.log(
@@ -1131,7 +1141,7 @@ async function waitCallback(args) {
     }
 
     if (code !== 0) {
-      if (!terminateExisting) {
+      if (allowInspector && !terminateExisting) {
         console.error(`[smoke-ios-device-e2e] WARNING: launch_failed exit_code=${code}`);
         void dispatchInspectorFallbackOrFail(
           server,
@@ -1144,6 +1154,7 @@ async function waitCallback(args) {
       return;
     }
 
+    if (!allowInspector) return;
     inspectorFallbackTimer = setTimeout(() => {
       if (finished) {
         return;

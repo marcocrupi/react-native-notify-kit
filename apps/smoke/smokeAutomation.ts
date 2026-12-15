@@ -56,7 +56,10 @@ export function setSmokeResultCallbackUrl(callbackUrl?: string | null): void {
   smokeResultCallbackUrl = null;
 }
 
-export function logSmokeResult(result: SmokeResult) {
+export function logSmokeResult(
+  result: SmokeResult,
+  callbackUrl: string | null = smokeResultCallbackUrl,
+) {
   const { scenario, status, timestamp, ...rest } = result;
   const payload = {
     scenario,
@@ -67,8 +70,8 @@ export function logSmokeResult(result: SmokeResult) {
 
   console.log(`SMOKE:RESULT ${JSON.stringify(payload)}`);
 
-  if (smokeResultCallbackUrl != null) {
-    void postSmokeResultCallback(smokeResultCallbackUrl, payload);
+  if (callbackUrl != null) {
+    void postSmokeResultCallback(callbackUrl, payload);
   }
 }
 

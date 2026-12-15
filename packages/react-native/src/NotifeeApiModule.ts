@@ -780,8 +780,10 @@ export default class NotifeeApiModule extends NotifeeNativeModule implements Mod
       return Promise.resolve();
     }
 
-    if (!isNumber(count) || count < 0) {
-      throw new Error("notifee.setBadgeCount(*) 'count' expected a number value greater than 0.");
+    if (!isNumber(count) || !(count >= 0 && count < 2 ** 63)) {
+      throw new Error(
+        "notifee.setBadgeCount(*) 'count' expected a finite number from 0 to less than 2^63.",
+      );
     }
 
     return this.native.setBadgeCount(Math.round(count));
@@ -794,9 +796,9 @@ export default class NotifeeApiModule extends NotifeeNativeModule implements Mod
 
     let value = 1;
     if (!isUndefined(incrementBy)) {
-      if (!isNumber(incrementBy) || incrementBy < 1) {
+      if (!isNumber(incrementBy) || !(incrementBy >= 1 && incrementBy < 2 ** 63)) {
         throw new Error(
-          "notifee.decrementBadgeCount(*) 'incrementBy' expected a number value greater than 1.",
+          "notifee.incrementBadgeCount(*) 'incrementBy' expected a finite number from 1 to less than 2^63.",
         );
       }
 
@@ -813,9 +815,9 @@ export default class NotifeeApiModule extends NotifeeNativeModule implements Mod
 
     let value = 1;
     if (!isUndefined(decrementBy)) {
-      if (!isNumber(decrementBy) || decrementBy < 1) {
+      if (!isNumber(decrementBy) || !(decrementBy >= 1 && decrementBy < 2 ** 63)) {
         throw new Error(
-          "notifee.decrementBadgeCount(*) 'decrementBy' expected a number value greater than 1.",
+          "notifee.decrementBadgeCount(*) 'decrementBy' expected a finite number from 1 to less than 2^63.",
         );
       }
 

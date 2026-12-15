@@ -51,7 +51,10 @@ To set a count for your application on the device, call the `setBadgeCount` meth
 notifee.setBadgeCount(1).then(() => console.log('Badge count set!'));
 ```
 
-To set the count, the value passed to the method must be an integer greater than zero.
+Use a nonnegative integer for the count and an integer of at least one for each increment or decrement.
+The methods round accepted fractional inputs. They throw synchronously for non-finite numbers, values
+below the minimum, or values at or above 2^63. Use safe integers for exact results in JavaScript.
+An increment that would overflow the native count rejects the promise.
 
 ### Removing the badge count
 
@@ -63,7 +66,7 @@ notifee.setBadgeCount(0).then(() => console.log('Badge count removed!'));
 
 ### Getting the badge count
 
-To retrieve the current badge count on the device, all the `getBadgeCount` method:
+To retrieve the current badge count on the device, call the `getBadgeCount` method:
 
 ```js
 notifee.getBadgeCount().then(count => console.log('Current badge count: ', count));
@@ -71,7 +74,10 @@ notifee.getBadgeCount().then(count => console.log('Current badge count: ', count
 
 ### Incrementing / Decrementing
 
-Notify Kit provides helper methods to increment or decrement the current badge count in a single operation.
+Each helper reads the current count and writes the new value. Await each update before starting the
+next one. Overlapping updates can read the same value, and a remote notification can replace the
+count between calls. On iOS 16 and later, a system error when setting the badge rejects the promise.
+Permission and Home Screen settings affect whether a badge is visible.
 
 To increment the badge count, call the `incrementBadgeCount` method:
 
@@ -113,8 +119,8 @@ notifee
   .then(count => console.log('Badge count decremented by 3 to: ', count));
 ```
 
-When decrementing, if the new value is less than 1, the badge will be removed automatically, and the returned badge count
-will be zero.
+Decrementing by the current count or more clears the badge. The write resolves without a value.
+Use `getBadgeCount()` after it completes to read the new count.
 
 ## Integration
 

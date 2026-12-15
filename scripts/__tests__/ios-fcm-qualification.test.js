@@ -321,8 +321,17 @@ test('ordinary fixture and fcm-token route remain standard RNFirebase', () => {
     app.indexOf('const runSmokeFcmToken'),
     app.indexOf('const setRemoteOff'),
   );
-  assert.match(normalFlow, /getToken\(messaging\)/);
-  assert.doesNotMatch(normalFlow, /deleteToken|qualification|setAPNSToken/);
+  const registration = fs.readFileSync(
+    path.join(__dirname, '../../apps/smoke/smokeFcmToken.ts'),
+    'utf8',
+  );
+  assert.match(normalFlow, /await getSmokeFcmToken\(\)/);
+  assert.match(registration, /await getAPNSToken\(messaging\)/);
+  assert.match(registration, /await getToken\(messaging\)/);
+  assert.doesNotMatch(
+    normalFlow + registration,
+    /deleteToken|qualification|setAPNSToken|setAutoInitEnabled|requestPermission/,
+  );
   const wrapper = fs.readFileSync(path.join(__dirname, '../smoke-ios-device-e2e.sh'), 'utf8');
   assert.match(wrapper, /fcm-token\)\s+launch_smoke_run "fcm-token"/);
 });

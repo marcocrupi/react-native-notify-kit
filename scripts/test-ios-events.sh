@@ -45,7 +45,12 @@ flags=(-target "$(uname -m)-apple-ios15.1-macabi" -isysroot "$sdk" -I "$build"
 for file in "$ios"/NotifeeCore/*.m; do
   xcrun clang "${flags[@]}" -c "$file" -o "$build/$(basename "$file").o"
 done
+harness=NotifeeCoreEventsHarness
+if [[ "${1:-}" == --badges ]]; then
+  harness=NotifeeCoreBadgeHarness
+  shift
+fi
 xcrun clang++ -std=c++17 "${flags[@]}" "$build"/*.o "$ios/RNNotifee/NotifeeApiModule.mm" \
-  ios/NotifeeCoreTests/NotifeeCoreEventsHarness.mm -framework UIKit -framework CoreGraphics \
+  "ios/NotifeeCoreTests/$harness.mm" -framework UIKit -framework CoreGraphics \
   -framework Foundation -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework UserNotifications -framework Intents -o "$build/events"
 "$build/events" "$@"

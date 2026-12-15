@@ -6,7 +6,7 @@
 
 # Interface: ModuleWithStatics
 
-Defined in: [packages/react-native/src/types/Module.ts:755](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L755)
+Defined in: [packages/react-native/src/types/Module.ts:758](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L758)
 
 ## Extends
 
@@ -18,7 +18,7 @@ Defined in: [packages/react-native/src/types/Module.ts:755](https://github.com/m
 
 > **SDK_VERSION**: `string`
 
-Defined in: [packages/react-native/src/types/Module.ts:752](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L752)
+Defined in: [packages/react-native/src/types/Module.ts:755](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L755)
 
 Returns the current Notify Kit SDK version in use.
 
@@ -32,7 +32,7 @@ Returns the current Notify Kit SDK version in use.
 
 > **buildFcmNotification**(`remoteMessage`): [`Notification`](react-native/reference/Interface.Notification) | `null`
 
-Defined in: [packages/react-native/src/types/Module.ts:714](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L714)
+Defined in: [packages/react-native/src/types/Module.ts:717](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L717)
 
 Builds a notification from an FCM remote message without displaying it.
 
@@ -440,12 +440,13 @@ to create a trigger.
 
 > **decrementBadgeCount**(`decrementBy?`): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:568](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L568)
+Defined in: [packages/react-native/src/types/Module.ts:571](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L571)
 
 Decrements the badge count for this application on the current device by a specified
 value.
 
-Defaults to an decrement of `1`.
+Defaults to `1`. Pass a finite number from 1 to less than 2^63.
+The rounded decrement stops at zero. Await each update before starting the next one.
 
 #### Parameters
 
@@ -846,7 +847,7 @@ All properties on the `IOSNotificationSettings` interface response return as `AU
 
 > **getPowerManagerInfo**(): `Promise`<[`PowerManagerInfo`](react-native/reference/Interface.PowerManagerInfo)>
 
-Defined in: [packages/react-native/src/types/Module.ts:652](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L652)
+Defined in: [packages/react-native/src/types/Module.ts:655](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L655)
 
 API used to get best-effort information about the device and its power manager settings, including manufacturer, model, version and a known activity candidate.
 
@@ -934,7 +935,7 @@ API used to return the trigger notifications that are pending.
 
 > **handleFcmMessage**(`remoteMessage`): `Promise`<`string` | `null`>
 
-Defined in: [packages/react-native/src/types/Module.ts:726](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L726)
+Defined in: [packages/react-native/src/types/Module.ts:729](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L729)
 
 Processes an FCM remote message produced by the Notify Kit server SDK and
 displays a Notify Kit notification according to the embedded `notifee_options`.
@@ -965,7 +966,7 @@ intentional no-op (iOS background, `fallbackBehavior: 'ignore'`,
 
 > **hideNotificationDrawer**(): `void`
 
-Defined in: [packages/react-native/src/types/Module.ts:704](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L704)
+Defined in: [packages/react-native/src/types/Module.ts:707](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L707)
 
 API used to hide the notification drawer, for example,
 when the user presses one of the quick actions on the notification, you may wish to hide the drawer.
@@ -1002,12 +1003,14 @@ android
 
 > **incrementBadgeCount**(`incrementBy?`): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:558](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L558)
+Defined in: [packages/react-native/src/types/Module.ts:560](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L560)
 
 Increments the badge count for this application on the current device by a specified
 value.
 
-Defaults to an increment of `1`.
+Defaults to `1`. Pass a finite number from 1 to less than 2^63.
+The rounded increment and current count must fit in a signed 64-bit integer.
+Await each update before starting the next one.
 
 #### Parameters
 
@@ -1035,7 +1038,7 @@ ios
 
 > **isBatteryOptimizationEnabled**(): `Promise`<`boolean`>
 
-Defined in: [packages/react-native/src/types/Module.ts:617](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L617)
+Defined in: [packages/react-native/src/types/Module.ts:620](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L620)
 
 API used to check if battery optimization is enabled for your application.
 
@@ -1220,7 +1223,7 @@ android
 
 > **openBatteryOptimizationSettings**(): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:606](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L606)
+Defined in: [packages/react-native/src/types/Module.ts:609](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L609)
 
 API used to open the Android System settings for the application.
 
@@ -1291,7 +1294,7 @@ android
 
 > **openPowerManagerSettings**(): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:683](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L683)
+Defined in: [packages/react-native/src/types/Module.ts:686](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L686)
 
 API used to best-effort open known Android System power manager settings for the device.
 
@@ -1462,8 +1465,8 @@ Defined in: [packages/react-native/src/types/Module.ts:546](https://github.com/m
 
 Set the badge count value for this application on the current device.
 
-If set to zero, the badge count is removed from the device. The count must also
-be a positive number.
+Zero removes the badge. Pass a finite, nonnegative number below 2^63.
+Fractional values round to the nearest integer.
 
 #### Parameters
 
@@ -1491,7 +1494,7 @@ ios
 
 > **setFcmConfig**(`config`): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:736](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L736)
+Defined in: [packages/react-native/src/types/Module.ts:739](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L739)
 
 Configures defaults for [buildFcmNotification](#buildfcmnotification) and [handleFcmMessage](#handlefcmmessage).
 Call once at app startup, typically in `index.js` before `registerComponent`.
@@ -1548,7 +1551,7 @@ ios
 
 > **setNotificationConfig**(`config`): `Promise`<`void`>
 
-Defined in: [packages/react-native/src/types/Module.ts:594](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L594)
+Defined in: [packages/react-native/src/types/Module.ts:597](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Module.ts#L597)
 
 API used to configure iOS notification handling behavior.
 

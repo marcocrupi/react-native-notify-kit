@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **iOS**: `decrementBadgeCount()` now clears the badge when the decrement exceeds the current count. App-wide badge updates reject out-of-range values and integer overflow, and reads fail if the application is unavailable.
 - **iOS**: Notifications skip unreadable downloaded images, recognizably invalid audio or video downloads, and HTTP 206 responses that cannot be verified as complete. Other usable media and notification text are preserved.
 - **iOS**: The notification service extension discards unused attachment and avatar downloads that finish too late, keeping files accepted for delivery.
 - **iOS**: A successful immediate `displayNotification()` now emits one `DELIVERED` event during cold start, even when iOS also calls the presentation delegate. Separate calls with the same ID still emit separate events.

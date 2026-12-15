@@ -536,8 +536,8 @@ export interface Module {
   /**
    * Set the badge count value for this application on the current device.
    *
-   * If set to zero, the badge count is removed from the device. The count must also
-   * be a positive number.
+   * Zero removes the badge. Pass a finite, nonnegative number below 2^63.
+   * Fractional values round to the nearest integer.
    *
    * @platform ios
    *
@@ -549,7 +549,9 @@ export interface Module {
    * Increments the badge count for this application on the current device by a specified
    * value.
    *
-   * Defaults to an increment of `1`.
+   * Defaults to `1`. Pass a finite number from 1 to less than 2^63.
+   * The rounded increment and current count must fit in a signed 64-bit integer.
+   * Await each update before starting the next one.
    *
    * @platform ios
    *
@@ -561,7 +563,8 @@ export interface Module {
    * Decrements the badge count for this application on the current device by a specified
    * value.
    *
-   * Defaults to an decrement of `1`.
+   * Defaults to `1`. Pass a finite number from 1 to less than 2^63.
+   * The rounded decrement stops at zero. Await each update before starting the next one.
    *
    * @platform ios
    */

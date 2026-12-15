@@ -22,11 +22,11 @@ import notifee, {
 import type { FcmRemoteMessage } from 'react-native-notify-kit';
 import {
   getMessaging,
-  getToken,
   onMessage,
   onNotificationOpenedApp,
   getInitialNotification,
 } from '@react-native-firebase/messaging/lib/modular';
+import { getSmokeFcmToken } from './smokeFcmToken';
 import { Issue92PermissionRaceScreen } from './Issue92PermissionRaceScreen';
 import {
   createIssue92Harness,
@@ -325,7 +325,12 @@ function extractForegroundFcmTitle(remoteMessage: {
   );
 }
 
-function App() {
+function App({ initialSceneURL }: { initialSceneURL?: string }) {
+  // A scene can arrive after a background host has already captured its launch options.
+  const getInitialURL = useCallback(
+    () => (initialSceneURL ? Promise.resolve(initialSceneURL) : Linking.getInitialURL()),
+    [initialSceneURL],
+  );
   const [screen, setScreen] = useState<Screen>(VERIFY_549_AUTO_RUN ? 'race549' : 'main');
   const [issue92Run, setIssue92Run] = useState<Issue92Run | null>(null);
   const [feature15Request, setFeature15Request] = useState<Feature15Request | null>(null);
@@ -350,7 +355,7 @@ function App() {
       }));
     };
 
-    Linking.getInitialURL()
+    getInitialURL()
       .then(url => {
         if (url) {
           handleUrl(url);
@@ -368,7 +373,7 @@ function App() {
     return () => {
       subscription.remove();
     };
-  }, [log]);
+  }, [getInitialURL, log]);
 
   // Android reboot trigger smoke harness deep links:
   // notifykit://reboot-smoke/schedule?count=1&delaySeconds=300&alarmType=setExactAndAllowWhileIdle
@@ -395,7 +400,7 @@ function App() {
       });
     };
 
-    Linking.getInitialURL()
+    getInitialURL()
       .then(url => {
         if (url) {
           handleUrl(url);
@@ -420,7 +425,7 @@ function App() {
     return () => {
       subscription.remove();
     };
-  }, [log]);
+  }, [getInitialURL, log]);
 
   // Issue #44 Android FGS STOP background harness deep link:
   // notifykit://issue44/fgs-stop?types=microphone,dataSync
@@ -453,7 +458,7 @@ function App() {
       });
     };
 
-    Linking.getInitialURL()
+    getInitialURL()
       .then(url => {
         if (url) {
           handleUrl(url);
@@ -470,7 +475,7 @@ function App() {
     return () => {
       subscription.remove();
     };
-  }, [log]);
+  }, [getInitialURL, log]);
 
   // Preparation only: this Activity path must never run during a negative budget witness.
   useEffect(() => {
@@ -504,7 +509,7 @@ function App() {
       }
       admission.request(match[1], session);
     };
-    void Linking.getInitialURL()
+    void getInitialURL()
       .then(url => {
         if (current && url) {
           handleUrl(url);
@@ -522,7 +527,7 @@ function App() {
       stateSubscription.remove();
       subscription.remove();
     };
-  }, [log]);
+  }, [getInitialURL, log]);
 
   // Issue #81 persistent FGS commands (explicit Activity deep link).
   useEffect(() => {
@@ -547,7 +552,7 @@ function App() {
         });
       }
     };
-    void Linking.getInitialURL()
+    void getInitialURL()
       .then(url => {
         if (current && url) {
           handleUrl(url);
@@ -564,7 +569,7 @@ function App() {
       current = false;
       subscription.remove();
     };
-  }, [log]);
+  }, [getInitialURL, log]);
 
   // Check initial notification (cold start test for #1128)
   useEffect(() => {
@@ -903,24 +908,24 @@ function App() {
 
   const getFCMToken = () =>
     run('getFCMToken', async () => {
-      const messaging = getMessaging();
-      const token = await getToken(messaging);
+      const token = await getSmokeFcmToken();
       // Prefixed log for easy grep in `adb logcat` when running the #393
       // manual verification flow.
-      console.log('[FCM TOKEN]', token);
+      if (Platform.OS !== 'ios') console.log('[FCM TOKEN]', token);
       Alert.alert('FCM Token', token);
-      return token;
+      return Platform.OS === 'ios' ? undefined : token;
     });
 
-  const runSmokeFcmToken = useCallback(async () => {
+  const runSmokeFcmToken = useCallback(async (callbackUrl?: string) => {
+    const report = (result: Parameters<typeof logSmokeResult>[0]) =>
+      logSmokeResult(result, Platform.OS === 'ios' ? (callbackUrl ?? null) : undefined);
     try {
-      const messaging = getMessaging();
-      const token = await getToken(messaging);
+      const token = await getSmokeFcmToken();
       const tokenPresent = typeof token === 'string' && token.length > 0;
 
       if (tokenPresent) {
-        console.log('[FCM TOKEN]', token);
-        logSmokeResult({
+        if (Platform.OS !== 'ios') console.log('[FCM TOKEN]', token);
+        report({
           scenario: 'fcm-token',
           status: 'PASS',
           tokenPresent: true,
@@ -928,14 +933,14 @@ function App() {
         return;
       }
 
-      logSmokeResult({
+      report({
         scenario: 'fcm-token',
         status: 'FAIL',
         reason: 'token_missing',
         tokenPresent: false,
       });
     } catch (e: unknown) {
-      logSmokeResult({
+      report({
         scenario: 'fcm-token',
         status: 'FAIL',
         reason: smokeErrorReason(e),
@@ -1237,6 +1242,9 @@ function App() {
 
   const executeSmokeDeepLink = useCallback(
     async (request: SmokeDeepLinkRequest) => {
+      if (Platform.OS === 'ios' && request.scenario === 'fcm-token') {
+        return runSmokeFcmToken(request.callbackUrl);
+      }
       setSmokeResultCallbackUrl(request.callbackUrl);
 
       try {
@@ -1322,7 +1330,7 @@ function App() {
 
     smokeGlobal.__NOTIFEE_SMOKE_HANDLE_URL__ = handleUrl;
 
-    Linking.getInitialURL()
+    getInitialURL()
       .then(url => {
         if (url) {
           void handleUrl(url);
@@ -1342,7 +1350,7 @@ function App() {
       }
       subscription.remove();
     };
-  }, [executeSmokeDeepLink, log]);
+  }, [executeSmokeDeepLink, getInitialURL, log]);
 
   const createTrigger = () =>
     run('createTriggerNotification', async () => {

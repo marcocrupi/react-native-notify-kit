@@ -1731,101 +1731,76 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   [[NotifeeCoreUNUserNotificationCenter instance] readInitialNotification:block];
 }
 
+static NSError *NotifeeBadgeError(NSString *message) {
+  return [NSError errorWithDomain:@"app.notifee.badge"
+                             code:2
+                         userInfo:@{NSLocalizedDescriptionKey : message}];
+}
+
 + (void)setBadgeCount:(NSInteger)count withBlock:(notifeeMethodVoidBlock)block {
-  if (![NotifeeCoreUtil isAppExtension]) {
-    if (@available(iOS 16.0, macOS 10.13, macCatalyst 16.0, tvOS 16.0, visionOS 1.0, *)) {
-      UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-      [center setBadgeCount:count
-          withCompletionHandler:^(NSError *error) {
-            if (error) {
-              NSLog(@"NotifeeCore: Could not setBadgeCount: %@", error);
-              block(error);
-            } else {
-              block(nil);
-            }
-          }];
-      return;
-    } else {
-      // If count is 0, set to -1 instead to avoid notifications in tray being cleared
-      // this breaks in iOS 18, but at that point we're using the new setBadge API
-      NSInteger newCount = count == 0 ? -1 : count;
-      UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
-      [application setApplicationIconBadgeNumber:newCount];
-    }
+  if ([NotifeeCoreUtil isAppExtension]) {
+    block(nil);
+    return;
   }
+  if (@available(iOS 16.0, macOS 10.13, macCatalyst 16.0, tvOS 16.0, visionOS 1.0, *)) {
+    NSObject *completionLock = [NSObject new];
+    __block BOOL completed = NO;
+    [[UNUserNotificationCenter currentNotificationCenter] setBadgeCount:count
+                                                  withCompletionHandler:^(NSError *error) {
+                                                    @synchronized(completionLock) {
+                                                      if (completed) return;
+                                                      completed = YES;
+                                                    }
+                                                    block(error);
+                                                  }];
+    return;
+  }
+  UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
+  if (!application) {
+    block(NotifeeBadgeError(@"UIApplication unavailable for badge update."));
+    return;
+  }
+  // On iOS 15 use -1 to clear the badge without clearing delivered notifications.
+  application.applicationIconBadgeNumber = count == 0 ? -1 : count;
   block(nil);
 }
 
 + (void)getBadgeCount:(notifeeMethodNSIntegerBlock)block {
-  if (![NotifeeCoreUtil isAppExtension]) {
-    UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
-    NSInteger badgeCount = application.applicationIconBadgeNumber;
-
-    block(nil, badgeCount == -1 ? 0 : badgeCount);
+  if ([NotifeeCoreUtil isAppExtension]) {
+    block(nil, 0);
     return;
   }
-  block(nil, 0);
+  UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
+  NSInteger count = application.applicationIconBadgeNumber;
+  if (!application || count < -1) {
+    block(NotifeeBadgeError(@"Cannot read the application badge."), 0);
+    return;
+  }
+  block(nil, count == -1 ? 0 : count);
 }
 
 + (void)incrementBadgeCount:(NSInteger)incrementBy withBlock:(notifeeMethodVoidBlock)block {
-  if (![NotifeeCoreUtil isAppExtension]) {
-    UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
-    NSInteger currentCount = application.applicationIconBadgeNumber;
-    // If count -1 (to clear badge w/o clearing notifications),
-    // set currentCount to 0 before incrementing
-    if (currentCount == -1) {
-      currentCount = 0;
-    }
-
-    NSInteger newCount = currentCount + incrementBy;
-
-    if (@available(iOS 16.0, macOS 10.13, macCatalyst 16.0, tvOS 16.0, visionOS 1.0, *)) {
-      UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-      [center setBadgeCount:newCount
-          withCompletionHandler:^(NSError *error) {
-            if (error) {
-              NSLog(@"NotifeeCore: Could not incrementBadgeCount: %@", error);
-              block(error);
-            } else {
-              block(nil);
-            }
-          }];
-      return;
+  [self getBadgeCount:^(NSError *error, NSInteger current) {
+    if (error) {
+      block(error);
+    } else if (incrementBy < 0 || incrementBy > NSIntegerMax - current) {
+      block(NotifeeBadgeError(@"Badge increment is out of range."));
     } else {
-      [application setApplicationIconBadgeNumber:newCount];
+      [self setBadgeCount:current + incrementBy withBlock:block];
     }
-  }
-  block(nil);
+  }];
 }
 
 + (void)decrementBadgeCount:(NSInteger)decrementBy withBlock:(notifeeMethodVoidBlock)block {
-  if (![NotifeeCoreUtil isAppExtension]) {
-    UIApplication *application = (UIApplication *)[NotifeeCoreUtil notifeeUIApplication];
-    NSInteger currentCount = application.applicationIconBadgeNumber;
-    NSInteger newCount = currentCount - decrementBy;
-    if (@available(iOS 16.0, macOS 10.13, macCatalyst 16.0, tvOS 16.0, visionOS 1.0, *)) {
-      UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-      [center setBadgeCount:newCount
-          withCompletionHandler:^(NSError *error) {
-            if (error) {
-              NSLog(@"NotifeeCore: Could not incrementBadgeCount: %@", error);
-              block(error);
-            } else {
-              block(nil);
-            }
-          }];
-      return;
+  [self getBadgeCount:^(NSError *error, NSInteger current) {
+    if (error) {
+      block(error);
+    } else if (decrementBy < 0) {
+      block(NotifeeBadgeError(@"Badge decrement is out of range."));
     } else {
-      // If count is 0 or less, set to -1 instead to avoid notifications in tray being cleared
-      // this breaks in iOS 18, but at that point we're using the new setBadge API
-      if (newCount < 1) {
-        newCount = -1;
-      }
-      [application setApplicationIconBadgeNumber:newCount];
+      [self setBadgeCount:current > decrementBy ? current - decrementBy : 0 withBlock:block];
     }
-  }
-
-  block(nil);
+  }];
 }
 
 + (void)setNotificationConfig:(NSDictionary *)config withBlock:(notifeeMethodVoidBlock)block {

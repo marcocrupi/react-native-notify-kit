@@ -9,6 +9,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
   // RNFirebase reads this alias. The scene owns the window.
   weak var window: UIWindow?
   fileprivate var detachedRoot: UIViewController?
+  fileprivate private(set) var startedForBackground = false
 
   var reactNativeDelegate: ReactNativeDelegate?
   var reactNativeFactory: RCTReactNativeFactory?
@@ -26,7 +27,31 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
 
+    // RNFirebase 21 posts this before waiting for setBackgroundMessageHandler.
+    // A background delivery need not connect a UIWindowScene.
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(startBackgroundHostIfNeeded(_:)),
+      name: Notification.Name("RNFBMessagingDidReceiveRemoteNotification"),
+      object: nil
+    )
+
     return true
+  }
+
+  @objc private func startBackgroundHostIfNeeded(_ notification: Notification) {
+    guard UIApplication.shared.applicationState == .background,
+          let info = notification.object as? [String: Any],
+          info["gcm.message_id"] != nil,
+          !startedForBackground, window == nil, detachedRoot == nil,
+          let factory = reactNativeFactory else { return }
+
+    startedForBackground = true
+    factory.rootViewFactory.initializeReactHost(
+      launchOptions: nil,
+      bundleConfiguration: factory.bundleConfiguration,
+      devMenuConfiguration: factory.devMenuConfiguration ?? RCTDevMenuConfiguration()
+    )
   }
 
   func application(
@@ -80,13 +105,19 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
+    var initialProperties: [String: Any]?
     if let url = connectionOptions.urlContexts.first?.url {
-      launchOptions[.url] = url
+      if !appDelegate.startedForBackground {
+        launchOptions[.url] = url
+      } else {
+        initialProperties = ["initialSceneURL": url.absoluteString]
+      }
     }
 
     factory.startReactNative(
       withModuleName: "NotifeeExample",
       in: window,
+      initialProperties: initialProperties,
       launchOptions: launchOptions
     )
   }
