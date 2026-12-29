@@ -45,6 +45,23 @@ export interface TimestampTrigger {
   repeatInterval?: number;
 
   /**
+   * Choose how iOS schedules repeating timestamps. The default, `'rolling'`,
+   * respects the start date and custom intervals. Its finite window of one-off
+   * notifications needs the app to run again to schedule more occurrences.
+   *
+   * With `'native'`, iOS repeats one calendar request in the time zone used
+   * when scheduling. Only HOURLY, DAILY and WEEKLY with a repeat interval of 1
+   * are supported. Scheduling fails if the first calendar match differs from
+   * `timestamp` at whole-second precision. Later matches follow Apple's
+   * calendar rules, which can differ from rolling across daylight saving changes.
+   *
+   * Android ignores this option.
+   *
+   * @platform ios
+   */
+  iosSchedulingMode?: 'rolling' | 'native';
+
+  /**
    * Choose to schedule your trigger notification with Android's AlarmManager API.
    *
    * By default, timestamp trigger notifications use AlarmManager on Android. Set

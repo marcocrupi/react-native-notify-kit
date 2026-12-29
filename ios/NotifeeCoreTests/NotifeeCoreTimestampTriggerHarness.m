@@ -82,6 +82,13 @@ static UNCalendarNotificationTrigger *OneOff(NSNumber *timestamp) {
   return CalendarTrigger(TimestampPayload(timestamp, NotifeeCoreRepeatFrequencyNone));
 }
 
+static UNCalendarNotificationTrigger *Native(NSNumber *timestamp,
+                                             NotifeeCoreRepeatFrequency frequency) {
+  NSMutableDictionary *payload = [TimestampPayload(timestamp, frequency) mutableCopy];
+  payload[@"iosSchedulingMode"] = @"native";
+  return CalendarTrigger(payload);
+}
+
 static void CheckDate(UNCalendarNotificationTrigger *trigger, NSDate *expected, NSString *label) {
   NSDate *actual = trigger.nextTriggerDate;
   Check([actual isEqualToDate:expected], label,
@@ -104,14 +111,11 @@ static void CheckOneOff(UNCalendarNotificationTrigger *trigger, NSNumber *timest
                                    components.timeZone.name, trigger.repeats]);
 }
 
-static void WriteArchive(NSString *path) {
-  NSNumber *timestamp = @(((long long)NSDate.date.timeIntervalSince1970 + 21 * 86400) * 1000 + 789);
-  UNCalendarNotificationTrigger *trigger = OneOff(timestamp);
-  CheckOneOff(trigger, timestamp, @"fresh one-off with fractional milliseconds");
-
+static void Archive(NSString *path, UNCalendarNotificationTrigger *trigger, NSNumber *timestamp,
+                    NSString *identifier) {
   UNMutableNotificationContent *content = [UNMutableNotificationContent new];
   content.userInfo = @{@"expectedTimestamp" : timestamp};
-  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"absolute-time"
+  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                         content:content
                                                                         trigger:trigger];
   NSError *error = nil;
@@ -123,7 +127,14 @@ static void WriteArchive(NSString *path) {
   Require(written, [NSString stringWithFormat:@"could not write archive: %@", error]);
 }
 
-static UNNotificationRequest *ReadArchive(NSString *path) {
+static void WriteArchive(NSString *path) {
+  NSNumber *timestamp = @(((long long)NSDate.date.timeIntervalSince1970 + 21 * 86400) * 1000 + 789);
+  UNCalendarNotificationTrigger *trigger = OneOff(timestamp);
+  CheckOneOff(trigger, timestamp, @"fresh one-off with fractional milliseconds");
+  Archive(path, trigger, timestamp, @"absolute-time");
+}
+
+static UNNotificationRequest *ReadArchive(NSString *path, NSString *identifier) {
   NSError *error = nil;
   NSData *data = [NSData dataWithContentsOfFile:path options:0 error:&error];
   Require(data != nil, [NSString stringWithFormat:@"could not read archive: %@", error]);
@@ -132,11 +143,77 @@ static UNNotificationRequest *ReadArchive(NSString *path) {
                                         fromData:data
                                            error:&error];
   NSNumber *timestamp = request.content.userInfo[@"expectedTimestamp"];
-  Require([request.identifier isEqualToString:@"absolute-time"] &&
+  Require([request.identifier isEqualToString:identifier] &&
               [timestamp isKindOfClass:NSNumber.class] &&
               [WholeSecond(timestamp) timeIntervalSinceNow] > 0,
           [NSString stringWithFormat:@"could not recover future fixture from archive: %@", error]);
   return request;
+}
+
+// Decode in a new process after both a calendar and a time-zone change. Kathmandu's
+// fractional offset also distinguishes a floating HOURLY trigger from an anchored one.
+static void CheckNativeArchive(NSString *path, BOOL write) {
+  NSTimeZone *origin = TimeZone(@"Asia/Tokyo");
+  for (NSNumber *value in @[
+         @(NotifeeCoreRepeatFrequencyHourly), @(NotifeeCoreRepeatFrequencyDaily),
+         @(NotifeeCoreRepeatFrequencyWeekly)
+       ]) {
+    NotifeeCoreRepeatFrequency frequency = value.integerValue;
+    NSString *identifier = [@"native-" stringByAppendingString:value.stringValue];
+    NSString *file = [path stringByAppendingPathExtension:identifier];
+    NSNumber *timestamp = nil;
+    UNCalendarNotificationTrigger *trigger = nil;
+    if (write) {
+      NSInteger lead = frequency == NotifeeCoreRepeatFrequencyHourly ? 2700 : 6 * 3600;
+      timestamp = @(((long long)NSDate.date.timeIntervalSince1970 + lead) * 1000 + 789);
+      trigger = Native(timestamp, frequency);
+      Archive(file, trigger, timestamp, identifier);
+    } else {
+      UNNotificationRequest *request = ReadArchive(file, identifier);
+      timestamp = request.content.userInfo[@"expectedTimestamp"];
+      if ([request.trigger isKindOfClass:UNCalendarNotificationTrigger.class]) {
+        trigger = (UNCalendarNotificationTrigger *)request.trigger;
+      }
+    }
+    NSDateComponents *c = trigger.dateComponents;
+    Check(
+        trigger.repeats && [c.calendar.calendarIdentifier isEqual:NSCalendarIdentifierGregorian] &&
+            [c.calendar.timeZone.name isEqual:origin.name] && [c.timeZone.name isEqual:origin.name],
+        [identifier stringByAppendingString:@" geographic components"], c.description);
+    Check(c.year == NSDateComponentUndefined && c.month == NSDateComponentUndefined &&
+              c.day == NSDateComponentUndefined && c.minute != NSDateComponentUndefined &&
+              c.second != NSDateComponentUndefined &&
+              (c.hour == NSDateComponentUndefined) ==
+                  (frequency == NotifeeCoreRepeatFrequencyHourly) &&
+              (c.weekday != NSDateComponentUndefined) ==
+                  (frequency == NotifeeCoreRepeatFrequencyWeekly),
+          [identifier stringByAppendingString:@" matching fields"], c.description);
+    CheckDate(trigger, WholeSecond(timestamp),
+              [identifier stringByAppendingString:@" first match"]);
+  }
+}
+
+// nextTriggerDate always uses the real clock. For fixed civil-time witnesses, ask
+// Foundation to match the production components from an explicit reference date.
+static NSDate *Match(UNCalendarNotificationTrigger *trigger, NSDate *after) {
+  NSDateComponents *components = trigger.dateComponents;
+  return [components.calendar nextDateAfterDate:after
+                             matchingComponents:components
+                                        options:NSCalendarMatchStrictly | NSCalendarMatchFirst];
+}
+
+static void CheckWeeklyStart(void) {
+  // Tuesday, 1 January 2030 at 09:00 in Tokyo (00:00 UTC).
+  NSDate *today = [NSDate dateWithTimeIntervalSince1970:1893456000];
+  NSDate *requested = [today dateByAddingTimeInterval:7 * 86400];
+  UNCalendarNotificationTrigger *weekly = Native(
+      @((long long)requested.timeIntervalSince1970 * 1000), NotifeeCoreRepeatFrequencyWeekly);
+  NSDate *early = Match(weekly, [today dateByAddingTimeInterval:-1800]);
+  NSDate *eligible = Match(weekly, [today dateByAddingTimeInterval:60]);
+  Check([early isEqualToDate:today] && [early compare:requested] == NSOrderedAscending,
+        @"Foundation Tuesday 08:30", @"weekly match today precedes the requested start");
+  Check([eligible isEqualToDate:requested], @"Foundation Tuesday 09:01",
+        @"the next matching Tuesday is now the requested start");
 }
 
 static void CheckArchivedRequest(UNNotificationRequest *request, NSString *label) {
@@ -152,6 +229,8 @@ static void CheckRepeatedTravel(UNNotificationRequest *request) {
       @[ @"Asia/Beirut", @"America/New_York", @"Asia/Tokyo", @"Asia/Dubai", @"Asia/Damascus" ];
   NSNumber *timestamp = request.content.userInfo[@"expectedTimestamp"];
   UNCalendarNotificationTrigger *live = OneOff(timestamp);
+  NSNumber *start = @(((long long)NSDate.date.timeIntervalSince1970 + 6 * 3600) * 1000);
+  UNCalendarNotificationTrigger *daily = Native(start, NotifeeCoreRepeatFrequencyDaily);
   NSDate *date = WholeSecond(timestamp);
   NSInteger previousOffset = [NSCalendar.currentCalendar.timeZone secondsFromGMTForDate:date];
   BOOL wentEast = NO;
@@ -167,6 +246,10 @@ static void CheckRepeatedTravel(UNNotificationRequest *request) {
     CheckOneOff(live, timestamp, @"armed before repeated travel");
     CheckArchivedRequest(request, @"decoded before repeated travel");
     CheckOneOff(OneOff(timestamp), timestamp, @"armed after travel");
+    CheckDate(daily, WholeSecond(start), @"live native DAILY keeps the original zone");
+    NSDateComponents *updated = Native(start, NotifeeCoreRepeatFrequencyDaily).dateComponents;
+    Check([updated.timeZone.name isEqual:name] && [updated.calendar.timeZone.name isEqual:name],
+          @"explicit reschedule uses the new zone", name);
   }
   Require(wentEast && wentWest, @"travel route must change the UTC offset in both directions");
 }
@@ -217,6 +300,26 @@ static void CheckDST(NSString *zoneName, NSString *beforeOffsetZoneName) {
   NSNumber *afterMs = @((long long)afterGap.timeIntervalSince1970 * 1000);
   CheckOneOff(OneOff(beforeMs), beforeMs, @"spring-forward before gap");
   CheckOneOff(OneOff(afterMs), afterMs, @"spring-forward after gap");
+
+  UNCalendarNotificationTrigger *foldDaily = Native(secondMs, NotifeeCoreRepeatFrequencyDaily);
+  NSDate *foldMatch = Match(foldDaily, [first dateByAddingTimeInterval:-3600]);
+  Check([foldMatch isEqualToDate:first] && ![foldMatch isEqualToDate:second],
+        @"Foundation first match in fold", @"same components can precede the requested instant");
+
+  // Compare the day *after* the gap, without assuming how iOS delivers a missing time.
+  NSNumber *anchor = @(afterMs.longLongValue - 86400000);
+  UNCalendarNotificationTrigger *gapDaily = Native(anchor, NotifeeCoreRepeatFrequencyDaily);
+  NSDate *match = Match(gapDaily, afterGap);
+  NSArray *rolling = [NotifeeCoreUtil
+      rollingTimestampOccurrencesFromTrigger:TimestampPayload(anchor,
+                                                              NotifeeCoreRepeatFrequencyDaily)
+                                       nowMs:afterMs
+                                    maxCount:1];
+  Check(
+      [match isEqualToDate:[beforeGap dateByAddingTimeInterval:86400]] &&
+          [WholeSecond(rolling.firstObject) timeIntervalSinceDate:match] == gapWidth,
+      @"Foundation match vs iterative rolling after gap",
+      [NSString stringWithFormat:@"match=%@ rolling=%@", match, WholeSecond(rolling.firstObject)]);
 
   // At afterGap the source zone still has the pre-transition offset. Its wall time
   // lies inside the destination's skipped interval.
@@ -269,6 +372,7 @@ int main(int argc, const char *argv[]) {
     NSString *calendar = @(argv[5]);
     CheckEnvironment(zone, calendar);
     if ([mode isEqualToString:@"anchors"]) {
+      CheckWeeklyStart();
       CheckRepeatingAnchors();
     } else {
       Require(argc == 7, @"expected archive path or DST source zone");
@@ -276,9 +380,12 @@ int main(int argc, const char *argv[]) {
       if ([mode isEqualToString:@"write"]) {
         WriteArchive(argument);
       } else if ([mode isEqualToString:@"read"]) {
-        CheckArchivedRequest(ReadArchive(argument), @"decoded one-off in fresh process");
+        CheckArchivedRequest(ReadArchive(argument, @"absolute-time"),
+                             @"decoded one-off in fresh process");
       } else if ([mode isEqualToString:@"travel"]) {
-        CheckRepeatedTravel(ReadArchive(argument));
+        CheckRepeatedTravel(ReadArchive(argument, @"absolute-time"));
+      } else if ([mode isEqualToString:@"native-write"] || [mode isEqualToString:@"native-read"]) {
+        CheckNativeArchive(argument, [mode isEqualToString:@"native-write"]);
       } else if ([mode isEqualToString:@"dst"]) {
         CheckDST(zone, argument);
       } else {

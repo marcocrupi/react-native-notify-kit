@@ -75,7 +75,15 @@ static UNNotificationRequest *Detached(UNNotificationRequest *request) {
   return copy;
 }
 
+@interface Shown : NSObject
+@property(strong) UNNotificationRequest *request;
+@property(strong) NSDate *date;
+@end
+@implementation Shown
+@end
+
 @interface RollingCenter : NSObject
+@property(strong) Shown *shown;
 @property(weak) id delegate;
 @property(strong) NSMutableDictionary<NSString *, UNNotificationRequest *> *pending;
 @property(strong) NSMutableArray<NSString *> *adds, *removes;
@@ -83,21 +91,42 @@ static UNNotificationRequest *Detached(UNNotificationRequest *request) {
 @property(strong) NSMutableArray<dispatch_block_t> *waiting;
 @property(copy) NSSet<NSNumber *> *failAdds;
 @property BOOL reverse, delayLast;
+@property(copy) NSString *keepIdentifier;
 @property NSUInteger dropRemoval, removalCalls;
-@property NSUInteger reads;
+@property(strong) NSMutableArray<NSNumber *> *readSizes;
+@property BOOL deferVerification;
+@property(copy) dispatch_block_t finishVerification;
 @end
 
 @implementation RollingCenter
+- (void)getDeliveredNotificationsWithCompletionHandler:(void (^)(NSArray *))completion {
+  completion(self.shown ? @[ self.shown ] : @[]);
+}
+- (void)removeDeliveredNotificationsWithIdentifiers:(NSArray *)ids {
+  if ([ids containsObject:self.shown.request.identifier]) self.shown = nil;
+}
 - (void)getPendingNotificationRequestsWithCompletionHandler:(void (^)(NSArray *))completion {
-  self.reads++;
   NSMutableArray *requests = [NSMutableArray array];
   for (UNNotificationRequest *request in self.pending.allValues)
     [requests addObject:Detached(request)];
+  [self.readSizes addObject:@(requests.count)];
+  if (self.deferVerification && self.readSizes.count == 2 && !self.adds.count) {
+    // Let every add callback finish before returning this pre-add snapshot.
+    self.finishVerification = ^{
+      completion(requests);
+    };
+    return;
+  }
   completion(requests);
+}
+- (void)removeAllPendingNotificationRequests {
+  [self removePendingNotificationRequestsWithIdentifiers:self.pending.allKeys];
 }
 - (void)removePendingNotificationRequestsWithIdentifiers:(NSArray *)ids {
   [self.removes addObjectsFromArray:ids];
-  if (++_removalCalls != _dropRemoval) [self.pending removeObjectsForKeys:ids];
+  if (++_removalCalls == _dropRemoval) return;
+  for (NSString *identifier in ids)
+    if (![identifier isEqual:self.keepIdentifier]) [self.pending removeObjectForKey:identifier];
 }
 - (void)addNotificationRequest:(UNNotificationRequest *)request
          withCompletionHandler:(notifeeMethodVoidBlock)completion {
@@ -114,9 +143,17 @@ static UNNotificationRequest *Detached(UNNotificationRequest *request) {
 
   // Defer all completions until the main queue has submitted the batch.
   NSMutableArray *callbacks = self.callbacks;
+  __weak RollingCenter *weakCenter = self;
   [self.waiting addObject:^{
     [callbacks addObject:index];
+    RollingCenter *center = weakCenter;
+    dispatch_block_t verification = nil;
+    if (center.finishVerification && callbacks.count == center.adds.count) {
+      verification = center.finishVerification;
+      center.finishVerification = nil;
+    }
     completion(error);
+    if (verification) verification();
   }];
   if (self.waiting.count == 1) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -144,23 +181,20 @@ static void ResetFaults(void) {
   store.rewrite = nil;
   store.dropWrites = nil;
   store.readValue = nil;
-  center.reads = 0;
+  center.readSizes = [NSMutableArray array];
+  center.deferVerification = NO;
   center.adds = [NSMutableArray array];
   center.removes = [NSMutableArray array];
   center.callbacks = [NSMutableArray array];
   center.failAdds = nil;
   center.reverse = center.delayLast = NO;
   center.dropRemoval = center.removalCalls = 0;
+  center.keepIdentifier = nil;
   [NotifeeCoreDelegateHolder.instance.pendingEvents removeAllObjects];
 }
 
-static void Begin(NSString *name) {
-  scenario = name;
-  store.value = nil;
-  ResetFaults();
-  center.pending = [NSMutableDictionary dictionary];
-  // Leave nine slots. These unrelated requests have their own content and trigger.
-  for (int i = 0; i < 51; i++) {
+static void AddExternalRequests(int first, int end) {
+  for (int i = first; i < end; i++) {
     NSString *key = [NSString stringWithFormat:@"external-%d", i];
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.body = key;
@@ -171,6 +205,15 @@ static void Begin(NSString *name) {
                       trigger:[UNTimeIntervalNotificationTrigger triggerWithTimeInterval:3600 + i
                                                                                  repeats:NO]];
   }
+}
+
+static void Begin(NSString *name) {
+  scenario = name;
+  store.value = nil;
+  ResetFaults();
+  center.pending = [NSMutableDictionary dictionary];
+  // Leave nine slots. These unrelated requests have their own content and trigger.
+  AddExternalRequests(0, 51);
 }
 
 static NSDictionary *Records(void) {
@@ -252,7 +295,7 @@ static void Run(NSDictionary *notification, NSDictionary *trigger, NSInteger exp
           @"primary add error");
   } else if (expectedCode < 0) {
     Check([result.domain isEqual:@"app.notifee.core"] && result.code == -expectedCode,
-          @"storage error");
+          @"expected core error code");
   } else {
     Check(result == nil, @"unexpected error");
   }
@@ -340,7 +383,7 @@ static void TestRefresh(void) {
     ResetFaults();
     Create(@"a", @"B", start, 0);
     CheckSeries(@"a", @"B", start, 9);
-    Check(center.adds.count == 9 && !center.removes.count && center.reads == 1 &&
+    Check(center.adds.count == 9 && !center.removes.count && center.readSizes.count == 1 &&
               store.reads == 3 && store.writes == 1,
           @"success operation counts");
   }
@@ -464,6 +507,662 @@ static void TestDirect(void) {
       CheckSeries(@"a", @"B", start, 9);
     }
   }
+}
+
+static void TestRollingToOneOff(void) {
+  for (NSNumber *fault in @[ @0, @1, @(-3) ]) {
+    Seed(@"rolling-to-one-off");
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    if (fault.intValue > 0) center.failAdds = [NSSet setWithObject:fault];
+    if (fault.intValue < 0) store.dropWrites = [NSSet setWithObject:@1];
+    Run(Payload(@"a", @"B"), Trigger(start, NotifeeCoreRepeatFrequencyNone), fault.integerValue);
+    if (fault.intValue) {
+      Restored(pending, original);
+      continue;
+    }
+    for (int i = 0; i < 2; i++) {
+      Check(!store.value && Count(@"A") == 0 && Count(@"B") == 1 && center.pending.count == 52 &&
+                [center.pending[@"a"].content.title isEqual:@"B"] &&
+                !center.pending[@"a"].trigger.repeats,
+            @"one direct B, no stale record or occurrences before and after top-up");
+      if (i == 0) {
+        ResetFaults();
+        Run(nil, nil, 0);
+      }
+    }
+  }
+
+  Seed(@"rolling-to-one-off-other-series");
+  Create(@"b", @"C", start, 0);
+  NSDictionary *pending = Snapshot();
+  id original = store.value;
+  ResetFaults();
+  center.reverse = center.delayLast = YES;
+  center.failAdds = [NSSet setWithObject:@2];
+  Run(Payload(@"a", @"B"), Trigger(start, -1), 2);
+  Restored(pending, original);
+  ResetFaults();
+  Run(Payload(@"a", @"B"), Trigger(start, -1), 0);
+  CheckSeries(@"b", @"C", start, 8);
+  Check(!Records()[@"a"] && !Count(@"A") && Count(@"B") == 1, @"retired A only");
+}
+
+static void Drain(BOOL (^finished)(void)) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+  while (!finished() && deadline.timeIntervalSinceNow > 0)
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+  if (!finished()) {
+    fprintf(stderr, "TIMEOUT %s\n", scenario.UTF8String);
+    exit(2);
+  }
+}
+
+static void Cancel(NSArray *ids, BOOL failure) {
+  __block int completed = 0;
+  notifeeMethodVoidBlock callback = ^(NSError *error) {
+    Check(center.callbacks.count == center.adds.count, @"cancel awaits all compensations");
+    Check(failure ? ([error.domain isEqual:@"app.notifee.core"] && error.code == 3) : !error,
+          @"expected cancellation result");
+    completed++;
+  };
+  if (!ids)
+    [NotifeeCore cancelAllNotifications:NotifeeCoreNotificationTypeTrigger withBlock:callback];
+  else if (ids.count == 1)
+    [NotifeeCore cancelNotification:ids[0]
+               withNotificationType:NotifeeCoreNotificationTypeTrigger
+                          withBlock:callback];
+  else
+    [NotifeeCore cancelAllNotificationsWithIds:NotifeeCoreNotificationTypeTrigger
+                                       withIds:ids
+                                     withBlock:callback];
+  Drain(^BOOL {
+    return completed > 0;
+  });
+  Check(completed == 1, @"one cancel completion");
+}
+
+static void TestCancel(void) {
+  for (id ids in @[ @[ @"a" ], @[ @"a", @"a", @"b" ], NSNull.null ]) {
+    Seed(@"cancel-drop-write");
+    Create(@"b", @"C", start, 0);
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    ResetFaults();
+    store.dropWrites = [NSSet setWithObject:@1];
+    Cancel(ids == NSNull.null ? nil : ids, YES);
+    Restored(pending, original);
+    ResetFaults();
+    Cancel(ids == NSNull.null ? nil : ids, NO);
+    Run(nil, nil, 0);
+    Check(!Count(@"A") && !Records()[@"a"], @"no resurrection");
+    if (ids == NSNull.null) {
+      Check(!center.pending.count && !store.value, @"total cancellation");
+    } else if ([ids count] == 1) {
+      CheckSeries(@"b", @"C", start, 9);
+    } else {
+      Check(center.pending.count == 51 && !store.value, @"multi cancellation");
+    }
+  }
+
+  Begin(@"concurrent-create-top-up-cancel");
+  center.delayLast = YES;
+  NSMutableArray *order = [NSMutableArray array];
+  [NotifeeCore createTriggerNotification:Payload(@"a", @"A")
+                             withTrigger:Trigger(start, 0)
+                               withBlock:^(NSError *error) {
+                                 Check(!error, @"create before cancel");
+                                 [order addObject:@"create"];
+                               }];
+  [NotifeeCore topUpRollingTimestampTriggersWithCompletion:^(NSError *error) {
+    Check(!error, @"overlapping top-up");
+    [order addObject:@"top-up"];
+  }];
+  [NotifeeCore cancelNotification:@"a"
+             withNotificationType:NotifeeCoreNotificationTypeTrigger
+                        withBlock:^(NSError *error) {
+                          Check(!error, @"overlapping cancel");
+                          [order addObject:@"cancel"];
+                        }];
+  Drain(^BOOL {
+    return order.count == 3;
+  });
+  Check(([order isEqual:@[ @"create", @"top-up", @"cancel" ]]) && !store.value && !Count(@"A"),
+        @"serial dispatch preserves submission order even with late callbacks");
+}
+
+static NSMutableDictionary *Native(long long ms, NSInteger frequency) {
+  NSMutableDictionary *trigger = Trigger(ms, frequency).mutableCopy;
+  trigger[@"iosSchedulingMode"] = @"native";
+  return trigger;
+}
+
+static void RejectWithOrphans(NSDictionary *notification, NSDictionary *trigger) {
+  NSDictionary *pending = Snapshot();
+  id original = store.value;
+  Run(notification, trigger, -3);
+  Restored(pending, original);
+  Check(!store.writes && !center.adds.count && !center.removalCalls,
+        @"reject ambiguous plan before any mutation");
+  ResetFaults();
+}
+
+static void TestInterruptedCreation(void) {
+  Begin(@"interrupted-first-rolling");
+  [center.pending removeAllObjects];
+  NSDictionary *native = Native(start, 2);
+  NSDictionary *oneOff = Trigger(start, -1);
+  NSDictionary *weekly = Trigger(start, 2);
+  NSDictionary *series = Payload(@"series/%", @"A");
+  NSDictionary *unrelated = Payload(@"other", @"B");
+  for (NSString *key in @[ @"n1", @"n2", @"n3", @"n4" ]) {
+    ResetFaults();
+    Run(Payload(key, key), native, 0);
+  }
+  NSDictionary *directs = Snapshot();
+  ResetFaults();
+  Run(series, weekly, 0);
+  Check(center.pending.count == 36 && Count(@"A") == 32, @"four native and 32 rolling pending");
+  NSString *key = [Records()[series[@"id"]][@"scheduledIds"] lastObject];
+  id record = store.value;
+  // Model termination after system registration and before the first record write.
+  store.value = nil;
+  ResetFaults();
+  NSDictionary *orphaned = Snapshot();
+  RejectWithOrphans(nil, nil);
+  RejectWithOrphans(series, weekly);
+  RejectWithOrphans(unrelated, weekly);
+  RejectWithOrphans(series, oneOff);
+  RejectWithOrphans(series, native);
+  store.overrideInitialRead = YES;
+  store.readValue = record;
+  RejectWithOrphans(unrelated, oneOff);
+  store.value = record;
+  store.overrideInitialRead = YES;
+  RejectWithOrphans(unrelated, native);
+  store.value = @{};
+  RejectWithOrphans(unrelated, oneOff);
+  store.value = [@"{" dataUsingEncoding:NSUTF8StringEncoding];
+  RejectWithOrphans(unrelated, oneOff);
+  store.value = nil;
+
+  UNNotificationRequest *original = center.pending[key];
+  for (NSDictionary *bad in @[
+         @{@"notifee_rolling_public_id" : @"other"},
+         @{@"notifee_rolling_internal_id" : @"mismatch"},
+         @{@"notifee_rolling_occurrence_ms" : @1}, @{kNotifeeUserInfoNotification : unrelated},
+         @{kNotifeeUserInfoNotification : @"invalid"}, @{kNotifeeUserInfoTrigger : native}
+       ]) {
+    UNMutableNotificationContent *content = [original.content mutableCopy];
+    NSMutableDictionary *info = content.userInfo.mutableCopy;
+    [info addEntriesFromDictionary:bad];
+    content.userInfo = info;
+    center.pending[key] = [UNNotificationRequest requestWithIdentifier:key
+                                                               content:content
+                                                               trigger:original.trigger];
+    RejectWithOrphans(unrelated, oneOff);
+  }
+  center.pending[key] = original;
+  center.failAdds = [NSSet setWithObject:@1];
+  Run(unrelated, oneOff, 1);
+  Restored(orphaned, nil);
+  ResetFaults();
+  Run(unrelated, oneOff, 0);
+  Check(center.pending.count == 37 && Count(@"B") == 1 && !store.writes && store.reads == 2 &&
+            !center.removalCalls && center.adds.count == 1,
+        @"disjoint one-off occupies one slot without touching the rolling store");
+  ResetFaults();
+  Cancel(@[ @"other" ], NO);
+  Restored(orphaned, nil);
+  ResetFaults();
+  AddExternalRequests(0, 24);
+  RejectWithOrphans(unrelated, oneOff);
+  RejectWithOrphans(unrelated, native);
+  Run(Payload(@"n1", @"updated"), native, 0);
+  Check(Count(@"updated") == 1 && center.pending.count == 60 && center.adds.count == 1 &&
+            !store.writes && !center.removalCalls,
+        @"a direct replacement reuses its slot at capacity");
+  ResetFaults();
+  Run(Payload(@"n1", @"n1"), native, 0);
+  for (int i = 0; i < 24; i++)
+    [center.pending removeObjectForKey:[NSString stringWithFormat:@"external-%d", i]];
+  Restored(orphaned, nil);
+  ResetFaults();
+  Cancel(@[ series[@"id"] ], NO);
+  Restored(directs, nil);
+  ResetFaults();
+  Run(series, weekly, 0);
+  Check([Snapshot() isEqual:orphaned] && Records().count == 1, @"explicit cancellation and retry");
+  ResetFaults();
+  Run(nil, nil, 0);
+  Check([Snapshot() isEqual:orphaned] && !center.adds.count && !center.removes.count,
+        @"top-up preserves all series after explicit recovery");
+}
+
+static void TestExhaustedWindow(void) {
+  Begin(@"exhausted-window");
+  AddExternalRequests(51, 59);
+  Create(@"a", @"A", start, 0);
+  CheckSeries(@"a", @"A", start, 1);
+  // Model delivery of the last pending occurrence. The record remains until top-up.
+  [center.pending removeObjectForKey:Records()[@"a"][@"scheduledIds"][0]];
+  AddExternalRequests(59, 60);
+  NSDictionary *pending = Snapshot();
+  id original = store.value;
+  ResetFaults();
+  NSDictionary *native = Native(start - 300000, 1);
+  Run(Payload(@"a", @"B"), native, -2);
+  Restored(pending, original);
+  Check(center.pending.count == 60 && !center.adds.count && !center.removes.count && !store.writes,
+        @"an exhausted series has no slot to release");
+  [center.pending removeObjectForKey:@"external-59"];
+  ResetFaults();
+  Run(Payload(@"a", @"B"), native, 0);
+  Check(center.pending.count == 60 && center.pending[@"a"].trigger.repeats && !store.value,
+        @"conversion can consume the last free slot");
+}
+
+static void TestCancellationRemoval(void) {
+  long long ms = ((long long)NSDate.date.timeIntervalSince1970 + 300) * 1000;
+  for (id target in @[ @[ @"a" ], @[ @"a", @"b" ], NSNull.null ]) {
+    NSArray *ids = target == NSNull.null ? nil : target;
+    for (NSDictionary *trigger in @[ Trigger(start, 0), Native(ms, 1) ]) {
+      Begin(@"cancel-lost-removal");
+      Run(Payload(@"a", @"A"), trigger, 0);
+      ResetFaults();
+      Run(Payload(@"b", @"B"), Trigger(ms, -1), 0);
+      NSDictionary *pending = Snapshot();
+      id original = store.value;
+      ResetFaults();
+      center.dropRemoval = 1;
+      Cancel(ids, YES);
+      Restored(pending, original);
+      Check(!store.writes && !center.adds.count, @"ignored cancellation has no side effects");
+      ResetFaults();
+      Cancel(ids, NO);
+      Run(nil, nil, 0);
+      Check(!store.value && !Count(@"A") && Count(@"B") == (ids.count == 1 ? 1u : 0u) &&
+                center.pending.count == (ids ? 51 + Count(@"B") : 0),
+            @"retry clears only the targets without resurrection");
+    }
+    Seed(@"cancel-partial-removal");
+    if (ids.count != 1) {
+      Run(Payload(@"b", @"B"), Native(ms, 0), 0);
+      ResetFaults();
+    }
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    center.keepIdentifier = Records()[@"a"][@"scheduledIds"][0];
+    center.reverse = center.delayLast = YES;
+    Cancel(ids, YES);
+    Restored(pending, original);
+    Check(!store.writes && center.adds.count && ![center.adds containsObject:center.keepIdentifier],
+          @"restore only requests actually removed, including other targets of clear-all");
+    ResetFaults();
+    Run(Payload(@"z", @"C"), Trigger(ms, -1), 0);
+    Check(Count(@"C") == 1 && Count(@"A") && Records()[@"a"], @"unrelated creation still works");
+  }
+}
+
+static void TestRollingRetirement(void) {
+  Seed(@"rolling-lost-retirement");
+  NSDictionary *pending = Snapshot();
+  id original = store.value;
+  center.dropRemoval = 1;
+  center.reverse = center.delayLast = YES;
+  Create(@"a", @"B", start + 300000, -3);
+  Restored(pending, original);
+  Check(!store.writes, @"do not commit while previous occurrences remain");
+  ResetFaults();
+  Run(nil, nil, 0);
+  CheckSeries(@"a", @"A", start, 9);
+  ResetFaults();
+  Create(@"a", @"B", start + 300000, 0);
+  CheckSeries(@"a", @"B", start + 300000, 9);
+  Check(!Count(@"A") && center.pending.count == 60, @"refresh retry retains quota");
+
+  for (NSNumber *error in @[ @(-3), @2 ]) {
+    Seed(@"partial-trim-late-verification");
+    pending = Snapshot();
+    original = store.value;
+    center.keepIdentifier = [Records()[@"a"][@"scheduledIds"] lastObject];
+    center.deferVerification = center.reverse = center.delayLast = YES;
+    if (error.intValue > 0) center.failAdds = [NSSet setWithObject:error];
+    Create(@"b", @"C", start, error.integerValue);
+    Restored(pending, original);
+    Check(!store.writes && !center.finishVerification &&
+              ([center.readSizes isEqual:@[ @60, @57, @60 ]]),
+          @"wait for late partial trim before commit or compensation");
+    Check(center.adds.count == 7 && ![center.adds containsObject:center.keepIdentifier],
+          @"restore only the three confirmed removals even when an add fails");
+  }
+}
+
+static void TestInvalidRecurrence(void) {
+  long long ms = ((long long)NSDate.date.timeIntervalSince1970 + 300) * 1000;
+  for (NSNumber *explicitMode in @[ @YES, @NO ]) {
+    Seed(@"invalid-rolling-recurrence");
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    NSMutableDictionary *trigger = Trigger(ms, 0).mutableCopy;
+    if (explicitMode.boolValue) trigger[@"iosSchedulingMode"] = @"rolling";
+    trigger[@"repeatInterval"] = @2;
+    trigger[@"timestamp"] = @(ms + 0.5);
+    Run(Payload(@"a", @"B"), trigger, -1);
+    Restored(pending, original);
+    Check(!center.adds.count && !center.removes.count && !store.writes,
+          @"invalid recurrence cannot fall through to a direct repeat");
+    ResetFaults();
+    trigger[@"timestamp"] = @(ms);
+    Run(Payload(@"a", @"B"), trigger, 0);
+    NSArray *ids = Records()[@"a"][@"scheduledIds"];
+    Check(!center.pending[@"a"] && ids.count == 9 &&
+              [center.pending[ids[1]].content.userInfo[@"notifee_rolling_occurrence_ms"]
+                  longLongValue] == ms + 7200000 &&
+              [Records()[@"a"][@"trigger"] isEqual:trigger],
+          @"representable recurrence preserves interval and payload");
+  }
+  Begin(@"fractional-one-off");
+  NSMutableDictionary *oneOff = Trigger(ms, -1).mutableCopy;
+  oneOff[@"timestamp"] = @(ms + 0.5);
+  Run(Payload(@"a", @"A"), oneOff, 0);
+  UNCalendarNotificationTrigger *t = (id)center.pending[@"a"].trigger;
+  Check(!t.repeats && t.nextTriggerDate.timeIntervalSince1970 == ms / 1000,
+        @"one-off retains absolute whole-second semantics");
+}
+
+static void CheckPublic(NSDictionary *notification, NSDictionary *trigger) {
+  __block int done = 0;
+  [NotifeeCore getTriggerNotificationIds:^(NSError *error, NSArray *ids) {
+    Check(!error && [ids isEqual:@[ notification[@"id"] ]], @"only public id");
+    done++;
+  }];
+  [NotifeeCore getTriggerNotifications:^(NSError *error, NSArray *requests) {
+    Check(!error && requests.count == 1 && [requests[0][@"notification"] isEqual:notification] &&
+              [requests[0][@"trigger"] isEqual:trigger],
+          @"enumerated public payload and trigger");
+    done++;
+  }];
+  Drain(^BOOL {
+    return done == 2;
+  });
+}
+
+static void CheckDisplayed(NSDictionary *notification, NSDictionary *trigger) {
+  Shown *shown = [Shown new];
+  shown.request = center.pending.allValues.firstObject;
+  shown.date = NSDate.date;
+  center.shown = shown;
+  NSDictionary *pending = Snapshot();
+  id original = store.value;
+  __block BOOL done = NO;
+  [NotifeeCore getDisplayedNotifications:^(NSError *error, NSArray *items) {
+    Check(!error && items.count == 1 && [items[0][@"id"] isEqual:notification[@"id"]] &&
+              [items[0][@"notification"] isEqual:notification] &&
+              [items[0][@"trigger"] isEqual:trigger],
+          @"displayed public identity");
+    done = YES;
+  }];
+  Drain(^BOOL {
+    return done;
+  });
+  done = NO;
+  [NotifeeCore cancelNotification:notification[@"id"]
+             withNotificationType:NotifeeCoreNotificationTypeDisplayed
+                        withBlock:^(NSError *error) {
+                          Check(!error && !center.shown, @"cancel displayed only");
+                          done = YES;
+                        }];
+  Drain(^BOOL {
+    return done;
+  });
+  Restored(pending, original);
+}
+
+static void TestModes(void) {
+  long long ms = ((long long)NSDate.date.timeIntervalSince1970 + 1800) * 1000 + 789;
+  NSMutableDictionary *rolling = Trigger(ms, 2).mutableCopy;
+  rolling[@"iosSchedulingMode"] = @"rolling";
+  NSArray *modes = @[ rolling, Native(ms, 0), Trigger(ms, -1) ];
+  for (id old in [modes arrayByAddingObject:NSNull.null]) {
+    for (NSDictionary *next in modes) {
+      Begin(@"mode-transition");
+      [center.pending removeAllObjects];
+      if (old != NSNull.null) Run(Payload(@"a", @"A"), old, 0);
+      NSDictionary *pending = Snapshot();
+      id original = store.value;
+      ResetFaults();
+      center.failAdds = [NSSet setWithObject:@1];
+      center.reverse = center.delayLast = YES;
+      Run(Payload(@"a", @"B"), next, 1);
+      Restored(pending, original);
+      if (old == rolling || next == rolling) {
+        ResetFaults();
+        store.dropWrites = [NSSet setWithObject:@1];
+        Run(Payload(@"a", @"B"), next, -3);
+        Restored(pending, original);
+      }
+      ResetFaults();
+      Run(Payload(@"a", @"B"), next, 0);
+      Check(!Count(@"A") && Count(@"B") == (next == rolling ? 32u : 1u) &&
+                Records().count == (next == rolling ? 1u : 0u),
+            @"no stale request or record");
+      if (next != rolling) {
+        UNCalendarNotificationTrigger *t = (id)center.pending[@"a"].trigger;
+        Check([t isKindOfClass:UNCalendarNotificationTrigger.class] &&
+                  t.repeats == [next[@"iosSchedulingMode"] isEqual:@"native"] &&
+                  t.nextTriggerDate.timeIntervalSince1970 == ms / 1000,
+              @"direct first match");
+      }
+      CheckPublic(Payload(@"a", @"B"), next);
+      CheckDisplayed(Payload(@"a", @"B"), next);
+      pending = Snapshot();
+      ResetFaults();
+      Run(nil, nil, 0);
+      Check([pending isEqual:Snapshot()] && !center.adds.count, @"stable after top-up");
+      Cancel(@[ @"a" ], NO);
+      ResetFaults();
+      Run(nil, nil, 0);
+      Check(!center.pending.count && !store.value, @"cancel and top-up");
+    }
+  }
+
+  for (NSInteger f = 0; f <= 2; f++) {
+    Begin(@"native-frequency");
+    NSMutableDictionary *trigger = Native(ms, f);
+    if (f) trigger[@"repeatInterval"] = @1;
+    Run(Payload(@"a", @"A"), trigger, 0);
+    Check(center.adds.count == 1 && center.pending[@"a"].trigger.repeats && !store.writes,
+          @"one repeating request, no rolling storage");
+  }
+  for (NSDictionary *change in @[
+         @{@"iosSchedulingMode" : @"automatic"}, @{@"iosSchedulingMode" : NSNull.null},
+         @{@"repeatFrequency" : @(-1)},
+         @{@"repeatFrequency" : @3},
+         @{@"repeatInterval" : @2},
+         @{@"repeatInterval" : @0},
+         @{@"repeatInterval" : @YES},
+         @{@"timestamp" : @(ms + 3600000)},
+         @{@"timestamp" : @(ms - 3600000)},
+         @{@"repeatFrequency" : @2,
+           @"timestamp" : @(ms + 7 * 86400000LL)}
+       ]) {
+    Seed(@"ineligible-native");
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    NSMutableDictionary *trigger = Native(ms, 0);
+    [trigger addEntriesFromDictionary:change];
+    Run(Payload(@"a", @"B"), trigger, -1);
+    Restored(pending, original);
+    Check(!center.adds.count && !center.removes.count && !store.writes,
+          @"incompatible input must not mutate previous series");
+  }
+
+  Seed(@"native-reservation");
+  Run(Payload(@"b", @"B"), Native(ms, 1), 0);
+  CheckSeries(@"a", @"A", start, 8);
+  Check(center.pending.count == 60 && center.pending[@"b"].trigger.repeats, @"native slot");
+  ResetFaults();
+  Run(Payload(@"b", @"C"), Native(ms, 2), 0);
+  CheckSeries(@"a", @"A", start, 8);
+  Check(center.pending.count == 60 && Count(@"C") == 1 && !Count(@"B"), @"reuse slot");
+
+  ResetFaults();
+  Run(Payload(@"d", @"D"), Trigger(ms, -1), 0);
+  Check(center.pending.count == 60 && Count(@"A") == 7 && Count(@"C") == 1 && Count(@"D") == 1,
+        @"one-off and native share rolling capacity");
+
+  Begin(@"native-full");
+  for (int i = 0; i < 9; i++) {
+    ResetFaults();
+    Run(Payload([NSString stringWithFormat:@"n%d", i], @"A"), Native(ms, 2), 0);
+  }
+  NSDictionary *pending = Snapshot();
+  ResetFaults();
+  Run(Payload(@"overflow", @"B"), Native(ms, 2), -2);
+  Check(center.pending.count == 60 && !center.adds.count && !center.removes.count,
+        @"no silent over-allocation or eviction");
+  Restored(pending, nil);
+}
+
+// Count production factories, excluding archive decoding in the fake center.
+static NSUInteger built, contents;
+static void TestPreparation(void) {
+  Method factory = class_getClassMethod(UNNotificationRequest.class,
+                                        @selector(requestWithIdentifier:content:trigger:));
+  Method content = class_getClassMethod(
+      NotifeeCore.class, @selector(triggerNotificationContentForNotification:trigger:));
+  IMP make = method_getImplementation(factory);
+  IMP build = method_getImplementation(content);
+  method_setImplementation(factory, imp_implementationWithBlock(^id(id cls, id key, id body, id t) {
+                             built++;
+                             return ((id(*)(id, SEL, id, id, id))make)(cls, method_getName(factory),
+                                                                       key, body, t);
+                           }));
+  method_setImplementation(content, imp_implementationWithBlock(^id(id cls, id n, id t) {
+                             contents++;
+                             return ((id(*)(id, SEL, id, id))build)(cls, method_getName(content), n,
+                                                                    t);
+                           }));
+  Begin(@"seven-weekly");
+  [center.pending removeAllObjects];
+  built = contents = 0;
+  NSUInteger adds = 0, removes = 0, writes = 0, verified = 0;
+  NSTimeInterval before = NSProcessInfo.processInfo.systemUptime;
+  for (int i = 0; i < 7; i++) {
+    ResetFaults();
+    center.deferVerification = YES;
+    NSString *key = [NSString stringWithFormat:@"weekly-%d", i];
+    Run(Payload(key, key), Trigger(start + i * 86400000LL, 2), 0);
+    Check(center.readSizes.count == (i ? 2u : 1u) && !center.finishVerification,
+          @"one initial read and one completed verification per trim");
+    if (i) verified += center.readSizes.lastObject.unsignedIntegerValue;
+    adds += center.adds.count;
+    removes += center.removes.count;
+    writes += store.writes;
+  }
+  printf("PREPARE requests=%lu contents=%lu adds=%lu removes=%lu writes=%lu pending=%lu "
+         "host_ms=%.2f\n",
+         built, contents, adds, removes, writes, center.pending.count,
+         (NSProcessInfo.processInfo.systemUptime - before) * 1000);
+  Check(built == adds && contents == 7, @"only build requests to submit and their contents");
+  Check(verified == 30 + 40 + 45 + 48 + 50 + 52,
+        @"verify each trim before adding its new requests, excluding 95 extra entries");
+  Check(adds == 127 && removes == 67 && writes == 7 && center.pending.count == 60,
+        @"sorted ID registration counts");
+  for (int i = 0; i < 7; i++) {
+    NSString *key = [NSString stringWithFormat:@"weekly-%d", i];
+    Check(Count(key) == (i < 4 ? 9u : 8u), @"unchanged seven series quota");
+  }
+  ResetFaults();
+  built = contents = 0;
+  Run(nil, nil, 0);
+  Check(!built && !contents && !center.adds.count, @"stable top-up skips all factories");
+  ResetFaults();
+  Run(Payload(@"weekly-0", @"edited"), Trigger(start, 2), 0);
+  Check(Count(@"edited") == 9 && built == 9 && contents == 1, @"explicit refresh rebuilds content");
+  method_setImplementation(factory, make);
+  method_setImplementation(content, build);
+}
+
+static void TestBoundaries(void) {
+  long long ms = ((long long)NSDate.date.timeIntervalSince1970 + 300) * 1000;
+  for (NSDictionary *trigger in @[ Native(ms, 2), Trigger(ms, -1) ]) {
+    Seed(@"lost-retirement");
+    NSDictionary *pending = Snapshot();
+    id original = store.value;
+    center.dropRemoval = 1;
+    Run(Payload(@"a", @"B"), trigger, -3);
+    Restored(pending, original);
+  }
+
+  Begin(@"lost-direct-retirement");
+  Run(Payload(@"a", @"A"), Native(ms, 1), 0);
+  NSDictionary *pending = Snapshot();
+  ResetFaults();
+  center.dropRemoval = 1;
+  Create(@"a", @"B", start, -3);
+  Restored(pending, nil);
+
+  Seed(@"physical-id-collision");
+  NSString *internal = Records()[@"a"][@"scheduledIds"][0];
+  pending = Snapshot();
+  id original = store.value;
+  Run(Payload(internal, @"B"), Native(ms, 0), -1);
+  Restored(pending, original);
+
+  Seed(@"time-passes-before-add");
+  pending = Snapshot();
+  original = store.value;
+  Method method =
+      class_getInstanceMethod(UNCalendarNotificationTrigger.class, @selector(nextTriggerDate));
+  IMP next = method_getImplementation(method);
+  __block int reads = 0;
+  method_setImplementation(
+      method, imp_implementationWithBlock(^NSDate *(UNCalendarNotificationTrigger *t) {
+        NSDate *date = ((NSDate * (*)(id, SEL)) next)(t, @selector(nextTriggerDate));
+        // Simulate the calendar rolling past the first occurrence between the two checks.
+        return t.repeats && ++reads > 1 ? [date dateByAddingTimeInterval:3600] : date;
+      }));
+  Run(Payload(@"a", @"B"), Native(ms, 0), -1);
+  method_setImplementation(method, next);
+  Check(reads >= 2 && ![center.adds containsObject:@"a"], @"expiry detected at submission");
+  Restored(pending, original);
+
+  Seed(@"existing-mixed-state");
+  UNMutableNotificationContent *old = [UNMutableNotificationContent new];
+  old.title = @"obsolete";
+  center.pending[@"a"] = [UNNotificationRequest
+      requestWithIdentifier:@"a"
+                    content:old
+                    trigger:[NotifeeCoreUtil triggerFromDictionary:Trigger(ms, -1)]];
+  pending = Snapshot();
+  original = store.value;
+  store.dropWrites = [NSSet setWithObject:@1];
+  Run(Payload(@"a", @"B"), Native(ms, 2), -3);
+  Restored(pending, original);
+  ResetFaults();
+  Run(Payload(@"a", @"B"), Native(ms, 2), 0);
+  Check(Count(@"B") == 1 && !Count(@"A") && !Count(@"obsolete") && !store.value,
+        @"explicit update retires both legacy physical representations");
+
+  Begin(@"native-concurrent-refresh");
+  center.delayLast = YES;
+  __block int completed = 0;
+  for (NSString *title in @[ @"A", @"B", @"C" ]) {
+    [NotifeeCore createTriggerNotification:Payload(@"a", title)
+                               withTrigger:Native(ms, 1)
+                                 withBlock:^(NSError *error) {
+                                   Check(!error, @"rapid update completion");
+                                   completed++;
+                                 }];
+  }
+  Drain(^BOOL {
+    return completed == 3;
+  });
+  Check(!Count(@"A") && !Count(@"B") && Count(@"C") == 1 &&
+            NotifeeCoreDelegateHolder.instance.pendingEvents.count == 3,
+        @"last submitted wins");
 }
 
 static void TestReadFailures(void) {
@@ -601,8 +1300,9 @@ static void TestCompensation(void) {
   center.failAdds = [NSSet setWithObject:@2];
   center.dropRemoval = 2;
   Create(@"b", @"C", start, 2);
-  Check([store.value isEqual:original] && Count(@"A") == 9 && Count(@"C") == 3 && center.reads == 2,
-        @"failed removal checked, other requests restored");
+  Check([store.value isEqual:original] && Count(@"A") == 9 && Count(@"C") == 3 &&
+            ([center.readSizes isEqual:@[ @60, @56, @63 ]]),
+        @"check failed rollback removal after restoring all four trimmed requests");
 
   Seed(@"restore-storage-error");
   pending = Snapshot();
@@ -707,6 +1407,8 @@ int main(void) {
     TestStorage();
     TestMembershipChanges();
     TestDirect();
+    TestRollingToOneOff();
+    TestCancel();
     TestReadFailures();
     TestStaleSeries(@"stale-top-up", YES, NO);
     TestStaleSeries(@"stale-refresh", NO, NO);
@@ -714,6 +1416,14 @@ int main(void) {
     TestStalePayload();
     TestCompensation();
     TestNormalization();
+    TestInterruptedCreation();
+    TestExhaustedWindow();
+    TestCancellationRemoval();
+    TestRollingRetirement();
+    TestInvalidRecurrence();
+    TestBoundaries();
+    TestPreparation();
+    TestModes();
     printf("RESULT %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
   }

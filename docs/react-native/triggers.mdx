@@ -59,17 +59,23 @@ Go ahead and press the button! A notification will appear in 10 minutes, giving 
 
 ### Updating a trigger notification
 
-Trigger notifications work in the same way as any other notification. They have a random unique ID assigned to them which can be used to update pending trigger notifications. If there is no trigger with that ID, a new one will be created.
+Use the same notification `id` to replace a pending trigger. You can supply an ID or keep the one returned by `createTriggerNotification()`. If there is no trigger with that ID, a new one will be created.
 
-Let's update our trigger we created previously to occur weekly.
+On iOS, you can switch between rolling, native, and one-off timestamp schedules this way. For example, replacing a rolling series with a one-off removes the old pending occurrences and the saved series. A later top-up won't bring it back. Use the same public ID to update or cancel the reminder. `getTriggerNotifications()`, `getTriggerNotificationIds()`, and `getDisplayedNotifications()` keep the internal rolling IDs private.
 
-```js
+If the app terminates while creating its first rolling series, iOS may already have pending occurrences before the app saves the series. In this case, `getTriggerNotificationIds()` can list the public ID even when `getTriggerNotifications()` has no matching entry. To retry a creation you know was interrupted, first call `await notifee.cancelTriggerNotification(id)` with that public ID. This cancels all pending occurrences for the ID.
+
+Avoid IDs starting with `__notifee_rolling__`. NotifyKit reserves that prefix for individual occurrences and rejects it for one-off and native timestamp requests on iOS.
+
+For example, to replace the trigger with ID `'123'` with a weekly reminder starting tomorrow, use the same ID in the notification.
+
+```ts
 import notifee, { TimestampTrigger, TriggerType, RepeatFrequency } from 'react-native-notify-kit';
 
 async function onCreateTriggerNotification() {
-  const date = new Date(Date.now());
-  date.setHours(11);
-  date.setMinutes(10);
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(11, 10, 0, 0);
 
   const trigger: TimestampTrigger = {
     type: TriggerType.TIMESTAMP,
@@ -81,7 +87,7 @@ async function onCreateTriggerNotification() {
     {
       id: '123',
       title: 'Meeting with Jane',
-      body: 'Today at 11:20am',
+      body: 'Meeting at 11:20am',
       android: {
         channelId: 'your-channel-id',
       },
@@ -113,7 +119,7 @@ It's also possible to cancel all of your trigger notifications, by calling [canc
 
 ### Timestamp Trigger
 
-The [`TimestampTrigger`](/react-native/reference/timestamptrigger) allows you to create a trigger that displays a notification at a specific time and date, using the property `timestamp` (milliseconds since epoch) and optional `repeatFrequency` and `repeatInterval` properties:
+Use [`TimestampTrigger`](/react-native/reference/Interface.TimestampTrigger) to schedule a notification at a future `timestamp` in milliseconds since the Unix epoch. Set `repeatFrequency` and optionally `repeatInterval` to repeat it. On iOS you can also [choose how to schedule repeats](#choosing-an-ios-schedule) with `iosSchedulingMode`.
 
 ```js
 import notifee, {
@@ -133,9 +139,9 @@ const trigger: TimestampTrigger = {
 
 #### One-off timestamp triggers on iOS
 
-A one-off `TimestampTrigger` on iOS uses `timestamp` as an absolute Unix time. Changes to the device's time zone, daylight saving time, or calendar leave the scheduled instant fixed at the existing one-second scheduling precision. Repeating triggers continue to use the [existing rolling schedule](#ios-behavior-change-for-repeating-timestamp-triggers).
+A one-off `TimestampTrigger` on iOS uses `timestamp` as an absolute Unix time. Changes to the device's time zone, daylight saving time, or calendar leave the scheduled instant fixed at one-second precision. Omit `repeatFrequency` or set it to `RepeatFrequency.NONE` and leave `iosSchedulingMode` unset.
 
-Pending one-off triggers created before the fix retain their previous time-zone-dependent behavior after an upgrade. Reschedule them to apply the fix. There is no automatic migration.
+Pending one-off triggers created before 10.10.2 retain their previous time-zone-dependent behavior after an upgrade. Reschedule them to apply the fix. There is no automatic migration.
 
 ### Custom repeat intervals
 
@@ -219,21 +225,58 @@ await notifee.createTriggerNotification(
 );
 ```
 
-#### iOS behavior change for repeating timestamp triggers
+#### Choosing an iOS schedule
 
-On iOS, repeating timestamp triggers use a bounded rolling schedule of one-shot local notifications. This replaces the previous native repeating `UNCalendarNotificationTrigger` path for repeating timestamp triggers.
+Omit `iosSchedulingMode` to keep the default rolling behavior. Updating the library leaves existing rolling series in place. To switch a series to native scheduling, explicitly reschedule it with the same notification ID. Android ignores either valid mode, so you can share a timestamp trigger across platforms.
 
-This is intentional: native repeating calendar triggers cannot express custom intervals such as every 2 days or every 3 months from a selected start timestamp, and they can match the next wall-clock time even when the intended start date is in the future.
+| Choose                | When to use it                                                                                                                           | How iOS schedules the reminder                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `'rolling'` (default) | You need a deferred start, `MONTHLY`, or a custom interval. All four repeat frequencies support positive integer intervals.              | NotifyKit schedules a [finite window](#ios-rolling-schedule-limitations) of individual occurrences starting at the selected date. |
+| `'native'`            | You want iOS to repeat the reminder without app top-ups. Use `HOURLY`, `DAILY`, or `WEEKLY` with `repeatInterval` omitted or set to `1`. | One repeating `UNCalendarNotificationTrigger` matches calendar fields. The first match must be the requested start.               |
 
-The rolling schedule keeps upcoming occurrences pending and tops them up when the app becomes active, when the user interacts with a notification, or when a rolling notification is delivered while the app is in the foreground. Because iOS does not wake the app merely because a local notification was delivered while the app is killed or suspended, the rolling window cannot be extended indefinitely unless the app runs again.
+For example, this weekly reminder starts tomorrow at 09:00. Calling the function again with the same ID replaces the previous schedule.
 
-When multiple rolling timestamp triggers are active, the library rebalances the bounded rolling window across active rolling series. Earlier triggers do not consume the entire pending-notification budget and block later triggers. If the number of active rolling series exceeds the available rolling budget, scheduling fails with a clear error instead of silently dropping existing series. Non-rolling pending notifications created by the app still count against iOS' global pending-notification limits, so they reduce the space available for rolling timestamp triggers.
+```ts
+import notifee, { RepeatFrequency, TriggerType } from 'react-native-notify-kit';
 
-This rolling schedule respects the selected start date. It does not use a native repeating `UNCalendarNotificationTrigger` for custom repeat intervals. Internal rolling notification IDs are not exposed through the JavaScript APIs; APIs such as `getTriggerNotificationIds()` and `getDisplayedNotifications()` use the public notification IDs.
+async function scheduleWeeklyReminder() {
+  const first = new Date();
+  first.setDate(first.getDate() + 1);
+  first.setHours(9, 0, 0, 0);
+
+  try {
+    await notifee.createTriggerNotification(
+      {
+        id: 'weekly-reminder',
+        title: 'Weekly reminder',
+        android: { channelId: 'reminders' },
+      },
+      {
+        type: TriggerType.TIMESTAMP,
+        timestamp: first.getTime(),
+        repeatFrequency: RepeatFrequency.WEEKLY,
+        iosSchedulingMode: 'native',
+      },
+    );
+  } catch (error) {
+    console.warn('Could not schedule the weekly reminder', error);
+  }
+}
+```
+
+**First occurrence.** Suppose it's Tuesday at 08:30 and you want to start next Tuesday at 09:00. A repeating weekly calendar trigger would match today at 09:00. NotifyKit rejects that native schedule to prevent an early reminder. After 09:00 today, next Tuesday at 09:00 is the next match. Use rolling if you need to skip an earlier match.
+
+**Errors.** JavaScript validation throws synchronously for unknown modes. On iOS it also rejects `iosSchedulingMode` on an interval trigger and `'native'` with a missing repeat frequency, `NONE`, `MONTHLY`, or an interval other than 1. Supply a valid future timestamp in whole milliseconds. JavaScript rejects fractional milliseconds for native repeats. For rolling repeats the iOS core rejects them through the returned promise.
+
+Native scheduling drops the fractional part of the second. If that second has passed by registration time or differs from the next calendar match, the promise rejects. Wrap the call and `await` in the same `try/catch` to handle both validation and scheduling errors. NotifyKit never silently switches a native request to rolling.
+
+**Time zones and daylight saving time.** Native repeats use the Gregorian calendar and the device's geographic time zone at scheduling time. For example, a 09:00 reminder created in Rome stays on Rome time, including its daylight saving changes, when you travel. Rescheduling in another zone anchors the new request there. Rolling occurrences use the device's local calendar and can shift when you travel.
+
+For later native occurrences, iOS matches calendar fields. Rolling advances from each previous occurrence by adding calendar units. After a spring-forward gap, a daily 02:30 reminder can advance to 03:30 and stay there with rolling, while the native calendar can match 02:30 again the following day. When clocks go back and a time occurs twice, iOS may match the earlier instant. The first-occurrence check still applies.
 
 #### Monthly repeats and month-end dates
 
-Monthly repeats use native calendar semantics. Dates that do not exist in a target month are adjusted by the platform calendar. For example, a trigger starting on January 31 and repeating monthly may move to the last valid day of February, depending on platform calendar behavior.
+Monthly repeats use the platform calendar and require rolling scheduling on iOS. Dates that do not exist in a target month are adjusted by the platform calendar. For example, a trigger starting on January 31 and repeating monthly may move to the last valid day of February, depending on platform calendar behavior.
 
 ### Android backend: AlarmManager (default) vs WorkManager
 
@@ -302,13 +345,13 @@ Reboot recovery and exact fire timing are separate concerns. Recovery means the 
 #### Maximum TimestampTrigger Count
 
 Android has a system limit of 50 timestamp triggers active at one time.
-iOS appears to have a limit of [64 timestamp triggers active at one time](https://developer.apple.com/forums/thread/23288), but it is not in [the official documentation](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/1649508-add).
+On iOS, the number of reminders you can schedule depends on the number of pending requests they use. Both scheduling modes remain subject to system limits and notification settings.
 
 #### iOS rolling schedule limitations
 
-On iOS, repeating timestamp triggers for `HOURLY`, `DAILY`, `WEEKLY`, and `MONTHLY` are scheduled through the bounded rolling one-shot model described in [Custom repeat intervals](#custom-repeat-intervals). This preserves the selected start timestamp, including the first occurrence.
+NotifyKit plans rolling schedules using an internal budget of 60 pending requests, with a target of up to 32 occurrences per series. Each native repeat, one-off, or other pending request reduces the space available to rolling series. NotifyKit shares the remaining space among the series. At capacity, a new native or one-off request can shorten the rolling windows. Scheduling fails if a series would lose its last slot. With no rolling series, adding a new native request still requires a free slot in that budget.
 
-The rolling window is finite because iOS limits how many local notifications can be pending at one time. The library tops up future occurrences when it gets an app lifecycle, interaction, or foreground-delivery opportunity, but it cannot keep extending the schedule while the app remains killed/suspended and the user never interacts with notifications.
+For example, seven weekly rolling series with no other requests get eight or nine occurrences each. NotifyKit adds more occurrences when the app becomes active, when the user interacts with a rolling notification, or when a rolling notification arrives in the foreground. Delivery alone doesn't wake a suspended or terminated app to refill the window. If the app never runs again, the reminders stop once those occurrences run out.
 
 #### Android 12 Limitations
 

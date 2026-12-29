@@ -238,16 +238,23 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   return identifiers;
 }
 
-+ (NSUInteger)pendingRequestCountForIdentifiers:(NSOrderedSet<NSString *> *)identifiers
-                                pendingRequests:
-                                    (NSArray<UNNotificationRequest *> *)pendingRequests {
-  NSUInteger count = 0;
-  for (UNNotificationRequest *request in pendingRequests) {
-    if ([identifiers containsObject:request.identifier]) {
-      count += 1;
-    }
+// Removal has no completion handler. Verify it before committing records and
+// leave only confirmed removals in the set used to compensate a partial failure.
++ (NSError *)verifyRemovedIdentifiers:(NSMutableOrderedSet<NSString *> *)removed
+                              pending:(NSArray<UNNotificationRequest *> *)pending {
+  NSUInteger expected = removed.count;
+  for (UNNotificationRequest *request in pending) {
+    [removed removeObject:request.identifier];
   }
-  return count;
+  if (removed.count == expected) return nil;
+  return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeStorageFailed
+                                     message:@"NotifeeCore: Previous requests still pending."];
+}
+
++ (NSError *)verifyRemovedIdentifiers:(NSMutableOrderedSet<NSString *> *)removed
+                               center:(UNUserNotificationCenter *)center {
+  if (!removed.count) return nil;
+  return [self verifyRemovedIdentifiers:removed pending:[self pendingNotificationRequests:center]];
 }
 
 + (UNCalendarNotificationTrigger *)rollingOneShotTriggerForOccurrenceMs:(NSNumber *)occurrenceMs {
@@ -360,11 +367,25 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   return [firstState[@"publicId"] compare:secondState[@"publicId"]];
 }
 
++ (NSError *)nativeStartErrorForRequest:(UNNotificationRequest *)request {
+  if (!request.trigger.repeats) return nil;
+  NSDictionary *trigger = request.content.userInfo[kNotifeeUserInfoTrigger];
+  NSDate *start =
+      [NSDate dateWithTimeIntervalSince1970:[trigger[@"timestamp"] longLongValue] / 1000];
+  NSDate *next = [(UNCalendarNotificationTrigger *)request.trigger nextTriggerDate];
+  if ([next isEqualToDate:start] && start.timeIntervalSinceNow > 0) return nil;
+  return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                     message:@"NotifeeCore: iosSchedulingMode 'native' requires "
+                                             @"timestamp to be the next calendar occurrence."];
+}
+
 + (NSError *)scheduleRollingNotificationRequests:(NSArray<UNNotificationRequest *> *)requests
                                           center:(UNUserNotificationCenter *)center
-                           successfulIdentifiers:(NSMutableSet<NSString *> *)successfulIdentifiers {
+                           successfulIdentifiers:(NSMutableSet<NSString *> *)successfulIdentifiers
+                                   directRequest:(UNNotificationRequest *)directRequest
+                               verifyingRemovals:(NSMutableOrderedSet<NSString *> *)removed {
   if ([requests count] == 0) {
-    return nil;
+    return [self verifyRemovedIdentifiers:removed center:center];
   }
 
   dispatch_group_t group = dispatch_group_create();
@@ -375,8 +396,31 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
     dispatch_group_enter(group);
   }
 
+  // Retired identifiers are disjoint from all planned adds. Request the smaller
+  // snapshot immediately after removal and wait for both before commit or rollback.
+  __block NSError *removalError = nil;
+  if (removed.count) {
+    dispatch_group_enter(group);
+    [center getPendingNotificationRequestsWithCompletionHandler:^(NSArray *pending) {
+      removalError = [self verifyRemovedIdentifiers:removed pending:pending];
+      dispatch_group_leave(group);
+    }];
+  }
+
   dispatch_async(dispatch_get_main_queue(), ^{
     for (UNNotificationRequest *request in requests) {
+      // Time can pass while preparing the plan or waiting for the main queue.
+      // Original requests restored by compensation have no new start constraint.
+      if (request == directRequest) {
+        NSError *startError = [self nativeStartErrorForRequest:request];
+        if (startError) {
+          @synchronized(scheduleLock) {
+            if (!scheduleError) scheduleError = startError;
+          }
+          dispatch_group_leave(group);
+          continue;
+        }
+      }
       [center addNotificationRequest:request
                withCompletionHandler:^(NSError *_Nullable error) {
                  @synchronized(scheduleLock) {
@@ -392,7 +436,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   });
 
   dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-  return scheduleError;
+  return scheduleError ?: removalError;
 }
 
 + (NSArray<NSMutableDictionary *> *)rollingRebalanceStatesFromRecords:(NSDictionary *)records
@@ -479,6 +523,9 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
 
 + (BOOL)prepareRollingRebalanceDesiredSchedulesForStates:(NSArray<NSMutableDictionary *> *)states
                                                    nowMs:(NSNumber *)nowMs
+                                                 pending:(NSDictionary *)pending
+                                         refreshPublicId:(NSString *)refreshPublicId
+                                      requestsToSchedule:(NSMutableArray *)requestsToSchedule
                                                    error:(NSError **)error {
   for (NSMutableDictionary *state in states) {
     NSInteger quota = [state[@"quota"] integerValue];
@@ -501,11 +548,9 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
       return NO;
     }
 
-    UNMutableNotificationContent *content =
-        [self triggerNotificationContentForNotification:notification trigger:trigger];
+    BOOL refresh = [publicId isEqualToString:refreshPublicId];
+    UNMutableNotificationContent *content = nil;
     NSMutableOrderedSet<NSString *> *desiredIds = [NSMutableOrderedSet orderedSet];
-    NSMutableDictionary<NSString *, UNNotificationRequest *> *desiredRequests =
-        [NSMutableDictionary dictionary];
     NSNumber *lastScheduledOccurrence = nil;
 
     for (NSNumber *occurrenceMs in occurrences) {
@@ -513,25 +558,32 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
         break;
       }
 
-      NSError *requestError = nil;
-      UNNotificationRequest *request = [self rollingNotificationRequestForPublicId:publicId
-                                                                      occurrenceMs:occurrenceMs
-                                                                           content:content
-                                                                             error:&requestError];
-      if (request == nil) {
-        if (error != nil) {
-          *error = requestError;
+      NSString *identifier =
+          [NotifeeCoreUtil rollingInternalNotificationIdForPublicId:publicId
+                                                       occurrenceMs:occurrenceMs];
+      if (!identifier) {
+        if (error) {
+          *error = [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                               message:@"NotifeeCore: Invalid rolling identifier."];
         }
         return NO;
       }
-
-      if ([desiredIds containsObject:request.identifier]) {
-        continue;
-      }
-
-      [desiredIds addObject:request.identifier];
-      desiredRequests[request.identifier] = request;
+      if ([desiredIds containsObject:identifier]) continue;
+      [desiredIds addObject:identifier];
       lastScheduledOccurrence = occurrenceMs;
+
+      // Retained requests already own their content (including attachments).
+      // An explicit refresh must still replace every occurrence of that series.
+      if (!refresh && pending[identifier]) continue;
+      if (!content) {
+        content = [self triggerNotificationContentForNotification:notification trigger:trigger];
+      }
+      UNNotificationRequest *request = [self rollingNotificationRequestForPublicId:publicId
+                                                                      occurrenceMs:occurrenceMs
+                                                                           content:content
+                                                                             error:error];
+      if (!request) return NO;
+      [requestsToSchedule addObject:request];
     }
 
     if ([desiredIds count] == 0 || lastScheduledOccurrence == nil) {
@@ -553,7 +605,6 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
     updatedRecord[@"createdAtMs"] = state[@"createdAtMs"];
 
     state[@"desiredIds"] = desiredIds;
-    state[@"desiredRequests"] = desiredRequests;
     state[@"updatedRecord"] = updatedRecord;
   }
 
@@ -584,7 +635,9 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   [self removeRollingPendingRequestsForIds:newIds.allObjects center:center];
   NSError *restoreError = [self scheduleRollingNotificationRequests:restore
                                                              center:center
-                                              successfulIdentifiers:nil];
+                                              successfulIdentifiers:nil
+                                                      directRequest:nil
+                                                  verifyingRemovals:nil];
   if (restoreError) {
     NSLog(@"NotifeeCore: Failed to restore rolling requests (%@ %ld).", restoreError.domain,
           (long)restoreError.code);
@@ -598,14 +651,43 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   }
 }
 
++ (BOOL)rollingRequest:(UNNotificationRequest *)request disjointFromDirectId:(NSString *)directId {
+  NSDictionary *info = request.content.userInfo;
+  NSString *publicId = info[kNotifeeRollingPublicId];
+  NSString *internalId =
+      [NotifeeCoreUtil rollingInternalNotificationIdForPublicId:publicId
+                                                   occurrenceMs:info[kNotifeeRollingOccurrenceMs]];
+  NSDictionary *notification = info[kNotifeeUserInfoNotification];
+  NSDictionary *trigger = info[kNotifeeUserInfoTrigger];
+  return [request.identifier isEqual:internalId] &&
+         [internalId isEqual:info[kNotifeeRollingInternalId]] && ![publicId isEqual:directId] &&
+         [notification isKindOfClass:NSDictionary.class] &&
+         [publicId isEqual:notification[@"id"]] &&
+         [request.trigger isKindOfClass:UNCalendarNotificationTrigger.class] &&
+         !request.trigger.repeats && [NotifeeCoreUtil isRollingTimestampTrigger:trigger] &&
+         (!trigger[@"iosSchedulingMode"] || [trigger[@"iosSchedulingMode"] isEqual:@"rolling"]);
+}
+
 + (NSMutableDictionary *)rollingRecordsForRebalanceWithPendingRequests:
                              (NSArray<UNNotificationRequest *> *)pendingRequests
+                                                              directId:(NSString *)directId
                                                               snapshot:(id *)snapshot {
   NSMutableDictionary *records = [NotifeeCoreUtil rollingTimestampTriggersWithSnapshot:snapshot];
   if (records && records.count == 0) {
-    // An absent key is normal on first creation, but ambiguous with pending occurrences.
+    // Termination before the first record write can leave pending occurrences.
+    // Only an unrelated direct add can proceed without rebalancing them, after
+    // both reads confirmed the key is absent and every identity agrees.
+    BOOL hasOrphans = NO;
     for (UNNotificationRequest *request in pendingRequests) {
-      if ([self isPotentialRollingInternalNotificationId:request.identifier]) return nil;
+      if (![self isPotentialRollingInternalNotificationId:request.identifier]) continue;
+      if (!directId || !snapshot || *snapshot ||
+          ![self rollingRequest:request disjointFromDirectId:directId])
+        return nil;
+      hasOrphans = YES;
+    }
+    if (hasOrphans && pendingRequests.count >= (NSUInteger)[NotifeeCoreUtil rollingPendingBudget] &&
+        ![[self pendingIdentifierSetFromRequests:pendingRequests] containsObject:directId]) {
+      return nil;
     }
   }
   return records;
@@ -617,6 +699,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                                 pendingRequests:(NSArray<UNNotificationRequest *> *)pendingRequests
                                           nowMs:(NSNumber *)nowMs
                                 refreshPublicId:(NSString *)refreshPublicId
+                                  directRequest:(UNNotificationRequest *)directRequest
                                           error:(NSError **)error {
   if (!records) {
     if (error) {
@@ -626,7 +709,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
     }
     return NO;
   }
-  if (!refreshPublicId && !records.count) return YES;
+  if (!refreshPublicId && !directRequest && !records.count) return YES;
 
   NSError *stateError = nil;
   NSArray<NSMutableDictionary *> *states = [self rollingRebalanceStatesFromRecords:records
@@ -644,7 +727,9 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
       [NSMutableDictionary dictionary];
   NSMutableOrderedSet<NSString *> *rollingPendingIdentifiers = [NSMutableOrderedSet orderedSet];
   NSMutableOrderedSet<NSString *> *replacementPendingIdentifiers = [NSMutableOrderedSet orderedSet];
-  NSInteger nonRollingPendingCount = 0;
+  // A direct replacement keeps its public identifier. Apple replaces that
+  // request in place, so reserve the slot only once and keep the original for rollback.
+  NSInteger nonRollingPendingCount = directRequest ? 1 : 0;
 
   for (UNNotificationRequest *request in pendingRequests) {
     NSString *identifier = request.identifier;
@@ -657,15 +742,14 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
       [rollingPendingIdentifiers addObject:identifier];
     } else if ([identifier isEqualToString:refreshPublicId]) {
       [replacementPendingIdentifiers addObject:identifier];
-    } else {
+    } else if (![identifier isEqualToString:directRequest.identifier]) {
       nonRollingPendingCount += 1;
     }
   }
 
+  // A series may have exhausted its pending window. Even with zero remaining
+  // series the direct request still needs a physical slot.
   NSInteger rollingBudget = [NotifeeCoreUtil rollingPendingBudget] - nonRollingPendingCount;
-  if (rollingBudget < 0) {
-    rollingBudget = 0;
-  }
 
   if ((NSInteger)[states count] > rollingBudget) {
     if (error != nil) {
@@ -703,9 +787,13 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
     }
   }
 
+  NSMutableArray<UNNotificationRequest *> *requestsToSchedule = [NSMutableArray array];
   NSError *planError = nil;
   if (![self prepareRollingRebalanceDesiredSchedulesForStates:states
                                                         nowMs:nowMs
+                                                      pending:pendingRequestByIdentifier
+                                              refreshPublicId:refreshPublicId
+                                           requestsToSchedule:requestsToSchedule
                                                         error:&planError]) {
     if (error != nil) {
       *error = planError;
@@ -744,32 +832,19 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   }
   [identifiersToRemove unionOrderedSet:replacementPendingIdentifiers];
 
-  NSMutableArray<UNNotificationRequest *> *requestsToSchedule = [NSMutableArray array];
-  for (NSMutableDictionary *state in states) {
-    NSString *publicId = state[@"publicId"];
-    NSOrderedSet<NSString *> *stateDesiredIds = state[@"desiredIds"];
-    NSDictionary<NSString *, UNNotificationRequest *> *desiredRequests = state[@"desiredRequests"];
-    BOOL shouldRefresh = refreshPublicId != nil && [publicId isEqualToString:refreshPublicId];
-
-    for (NSString *identifier in stateDesiredIds) {
-      UNNotificationRequest *request = desiredRequests[identifier];
-      if (request == nil) {
-        continue;
-      }
-
-      if (!pendingRequestByIdentifier[identifier] || shouldRefresh) {
-        [requestsToSchedule addObject:request];
-      }
-    }
-  }
-
+  if (directRequest) [requestsToSchedule addObject:directRequest];
   [self removeRollingPendingRequestsForIds:[identifiersToRemove array] center:center];
 
   NSMutableSet<NSString *> *successfulScheduledIdentifiers = [NSMutableSet set];
   NSError *rebalanceError =
       [self scheduleRollingNotificationRequests:requestsToSchedule
                                          center:center
-                          successfulIdentifiers:successfulScheduledIdentifiers];
+                          successfulIdentifiers:successfulScheduledIdentifiers
+                                  directRequest:directRequest
+                              verifyingRemovals:directRequest ? nil : identifiersToRemove];
+  if (directRequest && !rebalanceError) {
+    rebalanceError = [self verifyRemovedIdentifiers:identifiersToRemove center:center];
+  }
   if (!rebalanceError && ![NotifeeCoreUtil persistRollingTimestampTriggers:updatedRecords
                                                           previousSnapshot:storageSnapshot]) {
     rebalanceError =
@@ -796,6 +871,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
     NSArray<UNNotificationRequest *> *pendingRequests = [self pendingNotificationRequests:center];
     id storageSnapshot = nil;
     NSDictionary *records = [self rollingRecordsForRebalanceWithPendingRequests:pendingRequests
+                                                                       directId:nil
                                                                        snapshot:&storageSnapshot];
     NSError *topUpError = nil;
 
@@ -805,6 +881,7 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                                   pendingRequests:pendingRequests
                                             nowMs:nowMs
                                   refreshPublicId:nil
+                                    directRequest:nil
                                             error:&topUpError];
 
     if (completion != nil) {
@@ -815,113 +892,137 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   });
 }
 
-+ (void)createRollingTriggerNotification:(NSDictionary *)notification
-                             withTrigger:(NSDictionary *)trigger
-                  withNotificationDetail:(NSDictionary *)notificationDetail
-                                  center:(UNUserNotificationCenter *)center
-                                   block:(notifeeMethodVoidBlock)block {
-  dispatch_async([self rollingTimestampQueue], ^{
-    NSString *publicId = [self rollingPublicIdForNotification:notification];
-    if (publicId == nil) {
-      NSError *error =
-          [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
-                                      message:@"NotifeeCore: Rolling timestamp trigger requires a "
-                                              @"notification id."];
-      [self resolveBlock:block withError:error];
-      return;
-    }
+// Called on rollingTimestampQueue, also used by top-up and cancellation.
++ (NSError *)scheduleTimestampNotification:(NSDictionary *)notification
+                                   trigger:(NSDictionary *)trigger
+                                    center:(UNUserNotificationCenter *)center {
+  NSString *publicId = [self rollingPublicIdForNotification:notification];
+  if (!publicId) {
+    return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                       message:@"NotifeeCore: Timestamp trigger requires an id."];
+  }
 
-    NSArray<UNNotificationRequest *> *pendingRequests = [self pendingNotificationRequests:center];
-    id storageSnapshot = nil;
-    NSMutableDictionary *records =
-        [self rollingRecordsForRebalanceWithPendingRequests:pendingRequests
-                                                   snapshot:&storageSnapshot];
-    NSNumber *nowMs = [self currentTimestampMs];
-    NSDictionary *record = @{
+  BOOL repeating = [NotifeeCoreUtil isRollingTimestampTrigger:trigger];
+  BOOL native = [trigger[@"iosSchedulingMode"] isEqual:@"native"];
+  if (native && (!repeating ||
+                 [trigger[@"repeatFrequency"] integerValue] == NotifeeCoreRepeatFrequencyMonthly ||
+                 (trigger[@"repeatInterval"] && ![trigger[@"repeatInterval"] isEqual:@1]))) {
+    return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                       message:@"NotifeeCore: iosSchedulingMode 'native' requires "
+                                               @"HOURLY, DAILY or WEEKLY with repeatInterval 1."];
+  }
+  // JS normalizes one-off timestamps to NONE. An invalid recurrence must
+  // never fall through to a repeating calendar request without native opt-in.
+  if (!repeating && ![trigger[@"repeatFrequency"] isEqual:@(NotifeeCoreRepeatFrequencyNone)]) {
+    return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                       message:@"NotifeeCore: Repeating triggers require a "
+                                               @"timestamp in whole milliseconds and valid "
+                                               @"repeatFrequency and repeatInterval values."];
+  }
+
+  NSArray *pending = [self pendingNotificationRequests:center];
+  id snapshot = nil;
+  BOOL rolling = repeating && !native;
+  NSMutableDictionary *records =
+      [self rollingRecordsForRebalanceWithPendingRequests:pending
+                                                 directId:rolling ? nil : publicId
+                                                 snapshot:&snapshot];
+  NSNumber *nowMs = [self currentTimestampMs];
+  UNNotificationRequest *direct = nil;
+  if (rolling) {
+    records[publicId] = @{
       @"publicId" : publicId,
       @"notification" : notification,
       @"trigger" : trigger,
       @"scheduledIds" : @[],
       @"createdAtMs" : nowMs
     };
-    records[publicId] = record;
-
-    NSError *rebalanceError = nil;
-    if (![self rebalanceRollingTimestampTriggerRecords:records
-                                      previousSnapshot:storageSnapshot
-                                                center:center
-                                       pendingRequests:pendingRequests
-                                                 nowMs:nowMs
-                                       refreshPublicId:publicId
-                                                 error:&rebalanceError]) {
-      [self resolveBlock:block withError:rebalanceError];
-      return;
+  } else {
+    if ([self isPotentialRollingInternalNotificationId:publicId]) {
+      return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                         message:@"NotifeeCore: The __notifee_rolling__ prefix "
+                                                 @"is reserved for internal occurrences."];
     }
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
-        @"type" : @(NotifeeCoreEventTypeTriggerNotificationCreated),
-        @"detail" : @{
-          @"notification" : notificationDetail,
-        }
-      }];
-      block(nil);
-    });
-  });
-}
-
-+ (void)cancelRollingNotification:(NSString *)notificationId
-             withNotificationType:(NSInteger)notificationType
-                            block:(notifeeMethodVoidBlock)block {
-  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-  BOOL cancelDisplayed = notificationType == NotifeeCoreNotificationTypeDisplayed ||
-                         notificationType == NotifeeCoreNotificationTypeAll;
-  BOOL cancelTrigger = notificationType == NotifeeCoreNotificationTypeTrigger ||
-                       notificationType == NotifeeCoreNotificationTypeAll;
-
-  if (!cancelDisplayed && !cancelTrigger) {
-    block(nil);
-    return;
+    UNNotificationTrigger *unTrigger = [NotifeeCoreUtil triggerFromDictionary:trigger];
+    if (!unTrigger) {
+      return [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                         message:@"NotifeeCore: Invalid timestamp trigger."];
+    }
+    UNNotificationContent *content = [self triggerNotificationContentForNotification:notification
+                                                                             trigger:trigger];
+    direct = [UNNotificationRequest requestWithIdentifier:publicId
+                                                  content:content
+                                                  trigger:unTrigger];
+    NSError *startError = [self nativeStartErrorForRequest:direct];
+    if (startError) return startError;
+    if (records && !records[publicId]) {
+      // A replacement consumes no additional slot. Coordinate new requests
+      // with rolling windows, preserving the existing one-off-only path.
+      BOOL needsSlot = (native || records.count) &&
+                       pending.count >= (NSUInteger)[NotifeeCoreUtil rollingPendingBudget] &&
+                       ![[self pendingIdentifierSetFromRequests:pending] containsObject:publicId];
+      if (!needsSlot) {
+        return [self scheduleRollingNotificationRequests:@[ direct ]
+                                                  center:center
+                                   successfulIdentifiers:nil
+                                           directRequest:direct
+                                       verifyingRemovals:nil];
+      }
+      if (!records.count) {
+        return [self
+            rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeBudgetExceeded
+                                  message:@"NotifeeCore: No pending slot for native trigger."];
+      }
+    }
+    [records removeObjectForKey:publicId];
   }
 
-  dispatch_async([self rollingTimestampQueue], ^{
-    NSDictionary *records = [NotifeeCoreUtil getRollingTimestampTriggers];
-    NSDictionary *record = records[notificationId];
+  NSError *error = nil;
+  [self rebalanceRollingTimestampTriggerRecords:records
+                               previousSnapshot:snapshot
+                                         center:center
+                                pendingRequests:pending
+                                          nowMs:nowMs
+                                refreshPublicId:direct ? nil : publicId
+                                  directRequest:direct
+                                          error:&error];
+  return error;
+}
 
-    if (cancelDisplayed) {
-      NSArray<UNNotification *> *deliveredNotifications = [self deliveredNotifications:center];
-      NSMutableOrderedSet<NSString *> *deliveredIdentifiersToRemove =
-          [self rollingDeliveredIdentifiersForPublicId:notificationId
-                                deliveredNotifications:deliveredNotifications
-                                                record:record];
-      NSMutableArray<UNNotificationRequest *> *requests = [NSMutableArray array];
-      for (UNNotification *notification in deliveredNotifications) {
-        [requests addObject:notification.request];
-      }
-      if (NotifeeShouldRemoveDirectIdentifierForLogicalId(requests, notificationId)) {
-        [self addString:notificationId toOrderedSet:deliveredIdentifiersToRemove];
-      }
-      if ([deliveredIdentifiersToRemove count] > 0) {
-        [center removeDeliveredNotificationsWithIdentifiers:[deliveredIdentifiersToRemove array]];
-      }
+// A nil selection means clear all. A nil record update means no series changed.
++ (NSError *)cancelPendingRequests:(NSArray<UNNotificationRequest *> *)pending
+                       identifiers:(NSOrderedSet<NSString *> *)selection
+                    updatedRecords:(NSDictionary *)records
+                  previousSnapshot:(id)snapshot
+                            center:(UNUserNotificationCenter *)center {
+  NSMutableDictionary *originals = [NSMutableDictionary dictionary];
+  NSMutableOrderedSet *removed = [NSMutableOrderedSet orderedSet];
+  for (UNNotificationRequest *request in pending) {
+    if (!selection || [selection containsObject:request.identifier]) {
+      originals[request.identifier] = request;
+      [removed addObject:request.identifier];
     }
+  }
 
-    if (cancelTrigger) {
-      NSArray<UNNotificationRequest *> *pendingRequests = [self pendingNotificationRequests:center];
-      NSMutableOrderedSet<NSString *> *pendingIdentifiersToRemove =
-          [self rollingIdentifiersForPublicId:notificationId
-                              pendingRequests:pendingRequests
-                                       record:record];
-      [self addString:notificationId toOrderedSet:pendingIdentifiersToRemove];
-
-      [self removeRollingPendingRequestsForIds:[pendingIdentifiersToRemove array] center:center];
-      if (record != nil) {
-        [NotifeeCoreUtil removeRollingTimestampTriggerRecordForPublicId:notificationId];
-      }
-    }
-
-    [self resolveBlock:block withError:nil];
-  });
+  if (selection) {
+    [self removeRollingPendingRequestsForIds:selection.array center:center];
+  } else {
+    [center removeAllPendingNotificationRequests];
+  }
+  NSError *error = [self verifyRemovedIdentifiers:removed center:center];
+  if (!error && records &&
+      ![NotifeeCoreUtil persistRollingTimestampTriggers:records previousSnapshot:snapshot]) {
+    error =
+        [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeStorageFailed
+                                    message:@"NotifeeCore: Failed to cancel timestamp records."];
+  }
+  if (error) {
+    [self rollbackRollingRebalanceWithRemovedIds:removed
+                           successfulIdentifiers:nil
+                                originalRequests:originals
+                                          center:center];
+  }
+  return error;
 }
 
 + (void)cancelRollingNotificationsWithIds:(NSArray<NSString *> *)ids
@@ -944,7 +1045,10 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
   }
 
   dispatch_async([self rollingTimestampQueue], ^{
-    NSDictionary *records = [NotifeeCoreUtil getRollingTimestampTriggers];
+    id snapshot = nil;
+    NSMutableDictionary *records =
+        [NotifeeCoreUtil rollingTimestampTriggersWithSnapshot:cancelTrigger ? &snapshot : nil];
+    NSUInteger originalCount = records.count;
     NSArray<UNNotification *> *deliveredNotifications =
         cancelDisplayed ? [self deliveredNotifications:center] : @[];
     NSArray<UNNotificationRequest *> *pendingRequests =
@@ -978,16 +1082,33 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                                          record:record];
         [pendingIdentifiersToRemove unionOrderedSet:rollingPendingIdentifiers];
         [self addString:publicId toOrderedSet:pendingIdentifiersToRemove];
-        if (record != nil) {
-          [NotifeeCoreUtil removeRollingTimestampTriggerRecordForPublicId:publicId];
-        }
+        [records removeObjectForKey:publicId];
       }
     }
 
+    if (cancelTrigger) {
+      if (!records) {
+        [self
+            resolveBlock:block
+               withError:[self
+                             rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeStorageFailed
+                                                   message:@"NotifeeCore: Failed to read timestamp "
+                                                           @"records."]];
+        return;
+      }
+      NSError *error = [self cancelPendingRequests:pendingRequests
+                                       identifiers:pendingIdentifiersToRemove
+                                    updatedRecords:records.count == originalCount ? nil : records
+                                  previousSnapshot:snapshot
+                                            center:center];
+      if (error) {
+        [self resolveBlock:block withError:error];
+        return;
+      }
+    }
     if ([deliveredIdentifiersToRemove count] > 0) {
       [center removeDeliveredNotificationsWithIdentifiers:[deliveredIdentifiersToRemove array]];
     }
-    [self removeRollingPendingRequestsForIds:[pendingIdentifiersToRemove array] center:center];
     [self resolveBlock:block withError:nil];
   });
 }
@@ -1007,7 +1128,9 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
 + (void)cancelNotification:(NSString *)notificationId
       withNotificationType:(NSInteger)notificationType
                  withBlock:(notifeeMethodVoidBlock)block {
-  [self cancelRollingNotification:notificationId withNotificationType:notificationType block:block];
+  [self cancelRollingNotificationsWithIds:notificationId ? @[ notificationId ] : @[]
+                     withNotificationType:notificationType
+                                    block:block];
 }
 
 /**
@@ -1019,21 +1142,32 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
 + (void)cancelAllNotifications:(NSInteger)notificationType withBlock:(notifeeMethodVoidBlock)block {
   UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
 
-  // cancel displayed notifications
-  if (notificationType == NotifeeCoreNotificationTypeDisplayed ||
-      notificationType == NotifeeCoreNotificationTypeAll)
-    [center removeAllDeliveredNotifications];
-
   if (notificationType != NotifeeCoreNotificationTypeTrigger &&
       notificationType != NotifeeCoreNotificationTypeAll) {
+    if (notificationType == NotifeeCoreNotificationTypeDisplayed)
+      [center removeAllDeliveredNotifications];
     block(nil);
     return;
   }
 
   dispatch_async([self rollingTimestampQueue], ^{
-    [center removeAllPendingNotificationRequests];
-    [NotifeeCoreUtil clearRollingTimestampTriggerRecords];
-    [self resolveBlock:block withError:nil];
+    id snapshot = nil;
+    if (![NotifeeCoreUtil rollingTimestampTriggersWithSnapshot:&snapshot]) {
+      [self
+          resolveBlock:block
+             withError:[self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeStorageFailed
+                                                   message:@"NotifeeCore: Failed to read timestamp "
+                                                           @"records."]];
+      return;
+    }
+    NSError *error = [self cancelPendingRequests:[self pendingNotificationRequests:center]
+                                     identifiers:nil
+                                  updatedRecords:@{}
+                                previousSnapshot:snapshot
+                                          center:center];
+    if (!error && notificationType == NotifeeCoreNotificationTypeAll)
+      [center removeAllDeliveredNotifications];
+    [self resolveBlock:block withError:error];
   });
 }
 
@@ -1275,50 +1409,46 @@ typedef NS_ENUM(NSInteger, NotifeeCoreRollingErrorCode) {
                         withBlock:(notifeeMethodVoidBlock)block {
   [[NotifeeCoreUNUserNotificationCenter instance] rechainUserNotificationCenterDelegate];
 
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-    UNMutableNotificationContent *content =
-        [self triggerNotificationContentForNotification:notification trigger:trigger];
+  // Enqueue immediately so a later cancel or refresh cannot overtake preparation.
+  dispatch_async([self rollingTimestampQueue], ^{
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-
-    NSMutableDictionary *notificationDetail = [notification mutableCopy];
-    notificationDetail[@"remote"] = @NO;
-
-    if ([NotifeeCoreUtil isRollingTimestampTrigger:trigger]) {
-      [self createRollingTriggerNotification:notification
-                                 withTrigger:trigger
-                      withNotificationDetail:notificationDetail
-                                      center:center
-                                       block:block];
-      return;
+    NSError *error = nil;
+    id mode = trigger[@"iosSchedulingMode"];
+    BOOL timestamp = [trigger[@"type"] isEqual:@(NotifeeCoreTriggerTypeTimestamp)];
+    if (mode && (!timestamp || (![mode isEqual:@"native"] && ![mode isEqual:@"rolling"]))) {
+      error = [self rollingTimestampErrorWithCode:NotifeeCoreRollingErrorCodeInvalidTrigger
+                                          message:@"NotifeeCore: Expected 'rolling' or 'native' "
+                                                  @"for timestamp iosSchedulingMode."];
+    } else if (timestamp) {
+      error = [self scheduleTimestampNotification:notification trigger:trigger center:center];
+    } else {
+      UNNotificationTrigger *unTrigger = [NotifeeCoreUtil triggerFromDictionary:trigger];
+      if (!unTrigger) {
+        [self resolveBlock:block withError:nil];
+        return;
+      }
+      UNNotificationContent *content = [self triggerNotificationContentForNotification:notification
+                                                                               trigger:trigger];
+      UNNotificationRequest *request =
+          [UNNotificationRequest requestWithIdentifier:notification[@"id"]
+                                               content:content
+                                               trigger:unTrigger];
+      error = [self scheduleRollingNotificationRequests:@[ request ]
+                                                 center:center
+                                  successfulIdentifiers:nil
+                                          directRequest:nil
+                                      verifyingRemovals:nil];
     }
-
-    UNNotificationTrigger *unTrigger = [NotifeeCoreUtil triggerFromDictionary:trigger];
-
-    if (unTrigger == nil) {
-      // do nothing if trigger is null
-      return dispatch_async(dispatch_get_main_queue(), ^{
-        block(nil);
-      });
-    }
-
-    UNNotificationRequest *request =
-        [UNNotificationRequest requestWithIdentifier:notification[@"id"]
-                                             content:content
-                                             trigger:unTrigger];
-
     dispatch_async(dispatch_get_main_queue(), ^{
-      [center addNotificationRequest:request
-               withCompletionHandler:^(NSError *error) {
-                 if (error == nil) {
-                   [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
-                     @"type" : @(NotifeeCoreEventTypeTriggerNotificationCreated),
-                     @"detail" : @{
-                       @"notification" : notificationDetail,
-                     }
-                   }];
-                 }
-                 block(error);
-               }];
+      if (!error) {
+        NSMutableDictionary *detail = [notification mutableCopy];
+        detail[@"remote"] = @NO;
+        [[NotifeeCoreDelegateHolder instance] didReceiveNotifeeCoreEvent:@{
+          @"type" : @(NotifeeCoreEventTypeTriggerNotificationCreated),
+          @"detail" : @{@"notification" : detail}
+        }];
+      }
+      block(error);
     });
   });
 }

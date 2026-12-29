@@ -18,7 +18,7 @@ View the [Triggers](/react-native/triggers) documentation to learn more.
 
 > `optional` **alarmManager?**: `boolean` | [`TimestampTriggerAlarmManager`](react-native/reference/Interface.TimestampTriggerAlarmManager)
 
-Defined in: [packages/react-native/src/types/Trigger.ts:56](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Trigger.ts#L56)
+Defined in: [packages/react-native/src/types/Trigger.ts:73](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Trigger.ts#L73)
 
 Choose to schedule your trigger notification with Android's AlarmManager API.
 
@@ -29,6 +29,30 @@ supported when this is `false`.
 #### Platform
 
 android
+
+---
+
+### iosSchedulingMode?
+
+> `optional` **iosSchedulingMode?**: `"rolling"` | `"native"`
+
+Defined in: [packages/react-native/src/types/Trigger.ts:62](https://github.com/marcocrupi/react-native-notify-kit/blob/main/packages/react-native/src/types/Trigger.ts#L62)
+
+Choose how iOS schedules repeating timestamps. The default, `'rolling'`,
+respects the start date and custom intervals. Its finite window of one-off
+notifications needs the app to run again to schedule more occurrences.
+
+With `'native'`, iOS repeats one calendar request in the time zone used
+when scheduling. Only HOURLY, DAILY and WEEKLY with a repeat interval of 1
+are supported. Scheduling fails if the first calendar match differs from
+`timestamp` at whole-second precision. Later matches follow Apple's
+calendar rules, which can differ from rolling across daylight saving changes.
+
+Android ignores this option.
+
+#### Platform
+
+ios
 
 ---
 

@@ -10,6 +10,7 @@ import {
   isUndefined,
   isBoolean,
   isAndroid,
+  isIOS,
 } from '../utils';
 import {
   Trigger,
@@ -128,6 +129,33 @@ function validateTimestampTrigger(trigger: TimestampTrigger): TimestampTrigger {
     out.repeatInterval = 1;
   }
 
+  const mode = objectHasProperty(trigger, 'iosSchedulingMode')
+    ? trigger.iosSchedulingMode
+    : undefined;
+  if (mode !== undefined && mode !== 'rolling' && mode !== 'native') {
+    throw new Error("'trigger.iosSchedulingMode' expected 'rolling' or 'native'.");
+  }
+
+  if (isIOS && mode !== undefined) {
+    if (mode === 'native') {
+      if (new Date(out.timestamp).getTime() !== out.timestamp) {
+        throw new Error(
+          "'trigger.timestamp' expected a valid date in whole milliseconds for native scheduling.",
+        );
+      }
+      if (
+        !isRepeating ||
+        out.repeatFrequency === RepeatFrequency.MONTHLY ||
+        out.repeatInterval !== 1
+      ) {
+        throw new Error(
+          "'trigger.iosSchedulingMode' native requires HOURLY, DAILY or WEEKLY with a repeatInterval of 1.",
+        );
+      }
+    }
+    out.iosSchedulingMode = mode;
+  }
+
   if (objectHasProperty(trigger, 'alarmManager') && !isUndefined(trigger.alarmManager)) {
     if (isBoolean(trigger.alarmManager)) {
       if (trigger.alarmManager) {
@@ -183,6 +211,15 @@ function validateTimestampAlarmManager(
 }
 
 function validateIntervalTrigger(trigger: IntervalTrigger): IntervalTrigger {
+  if (
+    isIOS &&
+    'iosSchedulingMode' in trigger &&
+    objectHasProperty(trigger, 'iosSchedulingMode') &&
+    trigger.iosSchedulingMode !== undefined
+  ) {
+    throw new Error("'trigger.iosSchedulingMode' is only valid for timestamp triggers.");
+  }
+
   if (!isNumber(trigger.interval)) {
     throw new Error("'trigger.interval' expected a number value.");
   }

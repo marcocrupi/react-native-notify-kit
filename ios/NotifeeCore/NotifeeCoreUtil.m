@@ -976,6 +976,16 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
     return [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:components repeats:NO];
   }
 
+  if ([triggerDict[@"iosSchedulingMode"] isEqual:@"native"]) {
+    // Match civil time in the original zone, including its future DST rules.
+    NSCalendar *calendar =
+        [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = NSTimeZone.defaultTimeZone;
+    calendarUnit |= NSCalendarUnitCalendar | NSCalendarUnitTimeZone;
+    NSDateComponents *components = [calendar components:calendarUnit fromDate:date];
+    return [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:components repeats:YES];
+  }
+
   NSDateComponents *components = [[NSCalendar currentCalendar] components:calendarUnit
                                                                  fromDate:date];
   trigger = [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:components

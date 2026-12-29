@@ -38,6 +38,91 @@ describe('Validate Trigger', () => {
     });
 
     describe('validateTimestampTrigger()', () => {
+      describe('iosSchedulingMode', () => {
+        const base: TimestampTrigger = {
+          type: TriggerType.TIMESTAMP,
+          timestamp: Date.now() + 60_000,
+          repeatFrequency: RepeatFrequency.DAILY,
+        };
+
+        beforeEach(() => setPlatform('ios'));
+
+        test.each([RepeatFrequency.HOURLY, RepeatFrequency.DAILY, RepeatFrequency.WEEKLY])(
+          'accepts native frequency %p with an omitted or explicit unit interval',
+          repeatFrequency => {
+            const trigger = { ...base, repeatFrequency, iosSchedulingMode: 'native' } as const;
+            expect(validateTrigger(trigger)).toMatchObject({ ...trigger, repeatInterval: 1 });
+            expect(validateTrigger({ ...trigger, repeatInterval: 1 })).toStrictEqual(
+              validateTrigger(trigger),
+            );
+          },
+        );
+
+        test('rolling preserves custom intervals and one-off normalization', () => {
+          const monthly = { ...base, repeatFrequency: RepeatFrequency.MONTHLY, repeatInterval: 3 };
+          for (const trigger of [monthly, { ...base, repeatFrequency: undefined }]) {
+            expect(validateTrigger({ ...trigger, iosSchedulingMode: 'rolling' })).toStrictEqual({
+              ...validateTrigger(trigger),
+              iosSchedulingMode: 'rolling',
+            });
+          }
+        });
+
+        test.each([null, '', 'automatic', 'Native', false, 1, {}, ['native']])(
+          'rejects invalid mode %p',
+          iosSchedulingMode => {
+            expect(() =>
+              validateTrigger({ ...base, iosSchedulingMode } as TimestampTrigger),
+            ).toThrow("'trigger.iosSchedulingMode'");
+          },
+        );
+
+        test.each([undefined, RepeatFrequency.NONE, RepeatFrequency.MONTHLY])(
+          'rejects native frequency %p',
+          repeatFrequency => {
+            expect(() =>
+              validateTrigger({ ...base, repeatFrequency, iosSchedulingMode: 'native' }),
+            ).toThrow("'trigger.iosSchedulingMode'");
+          },
+        );
+
+        test.each([NaN, Infinity, Number.MAX_SAFE_INTEGER, Date.now() + 60_000.5])(
+          'rejects invalid native timestamp %p',
+          timestamp => {
+            expect(() =>
+              validateTrigger({ ...base, timestamp, iosSchedulingMode: 'native' }),
+            ).toThrow("'trigger.timestamp'");
+          },
+        );
+
+        test('does not opt into native scheduling through inherited defaults', () => {
+          const inherited = Object.assign(Object.create({ iosSchedulingMode: 'native' }), base);
+          expect(validateTrigger(inherited)).toStrictEqual(validateTrigger(base));
+        });
+
+        test.each([0, -1, 1.5, '1', null, NaN, Infinity])(
+          'rejects invalid native repeatInterval %p',
+          repeatInterval => {
+            expect(() =>
+              validateTrigger({
+                ...base,
+                repeatInterval,
+                iosSchedulingMode: 'native',
+              } as TimestampTrigger),
+            ).toThrow("'trigger.repeatInterval'");
+          },
+        );
+
+        test('rejects native mode on an interval trigger', () => {
+          const interval = {
+            type: TriggerType.INTERVAL,
+            interval: 900,
+            iosSchedulingMode: 'native',
+          } as const;
+          expect(() => validateTrigger(interval)).toThrow("'trigger.iosSchedulingMode'");
+        });
+      });
+
       test('throws error if timestamp is invalid', () => {
         let trigger: TimestampTrigger = {
           type: TriggerType.TIMESTAMP,

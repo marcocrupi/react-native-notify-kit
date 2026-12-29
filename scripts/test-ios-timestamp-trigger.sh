@@ -68,6 +68,9 @@ for source in gregorian buddhist japanese; do
   for destination in gregorian buddhist japanese; do
     run_case Asia/Tokyo "$destination" "${!destination}" read "$archive"
   done
+  run_case Asia/Tokyo "$source" "${!source}" native-write "$archive"
+  run_case Asia/Kathmandu buddhist "$buddhist" native-read "$archive"
+  run_case Pacific/Auckland japanese "$japanese" native-read "$archive"
 done
 
 run_case Europe/Rome gregorian "$gregorian" dst Africa/Algiers

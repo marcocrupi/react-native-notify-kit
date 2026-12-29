@@ -114,13 +114,9 @@ static void Present(UNNotificationRequest *request) {
   if (calls != 1) abort();
 }
 
-static void Respond(NSString *identifier, NSString *action) {
-  UNNotificationContent *content = [NotifeeCore buildNotificationContent:Payload(identifier)
-                                                             withTrigger:nil];
+static void RespondTo(UNNotificationRequest *request, NSString *action) {
   Response *response = [Response new];
-  response.notification = Wrap([UNNotificationRequest requestWithIdentifier:identifier
-                                                                    content:content
-                                                                    trigger:nil]);
+  response.notification = Wrap(request);
   response.actionIdentifier = action;
   __block int calls = 0;
   [center.delegate userNotificationCenter:(id)center
@@ -129,6 +125,13 @@ static void Respond(NSString *identifier, NSString *action) {
                       calls++;
                     }];
   if (calls != 1) abort();
+}
+
+static void Respond(NSString *identifier, NSString *action) {
+  UNNotificationContent *content = [NotifeeCore buildNotificationContent:Payload(identifier)
+                                                             withTrigger:nil];
+  RespondTo([UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil],
+            action);
 }
 
 static void Reset(void) {
@@ -378,6 +381,51 @@ static void InitialCases(void) {
   Check(rejects == 1, @"B19 genuine failure rejects unchanged");
 }
 
+static void NativeEvents(void) {
+  Reset();
+  __block int topUps = 0;
+  Replace(NotifeeCore.class, @selector(topUpRollingTimestampTriggersWithCompletion:),
+          ^(id, notifeeMethodVoidBlock block) {
+            topUps++;
+            block(nil);
+          });
+  NSDictionary *payload = Payload(@"weekly");
+  NSMutableDictionary *trigger = [@{
+    @"type" : @0,
+    @"repeatFrequency" : @2,
+    @"repeatInterval" : @1,
+    @"timestamp" : @(((long long)NSDate.date.timeIntervalSince1970 + 1800) * 1000),
+    @"iosSchedulingMode" : @"native"
+  } mutableCopy];
+  UNNotificationContent *content = [NotifeeCore buildNotificationContent:payload
+                                                             withTrigger:trigger];
+  UNNotificationRequest *request =
+      [UNNotificationRequest requestWithIdentifier:@"weekly"
+                                           content:content
+                                           trigger:[NotifeeCoreUtil triggerFromDictionary:trigger]];
+  Present(request);
+  RespondTo(request, UNNotificationDefaultActionIdentifier);
+  RespondTo(request, @"reply");
+  RespondTo(request, UNNotificationDismissActionIdentifier);
+  Drain();
+  Check([[events valueForKey:@"type"] isEqual:@[ @3, @1, @2, @0 ]],
+        @"native delivery, press, action, dismissal");
+  for (NSDictionary *event in events) {
+    Check([event[@"detail"][@"notification"] isEqual:payload], @"native original payload");
+  }
+  Check(!topUps, @"native interaction never initiates rolling top-up");
+  [trigger removeObjectForKey:@"iosSchedulingMode"];
+  content = [NotifeeCore buildNotificationContent:payload withTrigger:trigger];
+  Present([UNNotificationRequest
+      requestWithIdentifier:@"__notifee_rolling__weekly__1900000000000"
+                    content:content
+                    trigger:[UNTimeIntervalNotificationTrigger triggerWithTimeInterval:60
+                                                                               repeats:NO]]);
+  Drain();
+  Check(topUps == 1 && [events.lastObject[@"detail"][@"notification"] isEqual:payload],
+        @"rolling delivery retains public identity and tops up");
+}
+
 int main(void) {
   @autoreleasepool {
     center = [Center new];
@@ -394,6 +442,7 @@ int main(void) {
     });
     DeliveryCases();
     InitialCases();
+    NativeEvents();
     return failures ? 1 : 0;
   }
 }

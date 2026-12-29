@@ -240,6 +240,10 @@ static UNNotificationPresentationOptions NotifeeCoreDefaultPresentationOptions(v
     return YES;
   }
 
+  if ([request.trigger isKindOfClass:UNCalendarNotificationTrigger.class] &&
+      request.trigger.repeats) {
+    return NO;
+  }
   NSDictionary *trigger = request.content.userInfo[kNotifeeUserInfoTrigger];
   return [NotifeeCoreUtil isRollingTimestampTrigger:trigger];
 }
