@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [10.12.0] - 2026-12-29
+
 ### Added
 
 - **iOS** — [`TimestampTrigger.iosSchedulingMode`](docs/react-native/triggers.mdx#choosing-an-ios-schedule) accepts `'rolling'` (the default) or `'native'`. Native schedules use one repeating calendar request in the original time zone for `HOURLY`, `DAILY`, or `WEEKLY` with an interval of 1. Scheduling fails if the next calendar match differs from the requested start at whole-second precision. Existing rolling schedules stay in place. [#106](https://github.com/marcocrupi/react-native-notify-kit/issues/106)

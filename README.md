@@ -59,6 +59,8 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 
 The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0). The fork retains the original `@notifee/react-native` public API.
 
+**10.12.0** adds opt-in native repeating triggers on iOS with [`iosSchedulingMode: 'native'`](https://docs.page/marcocrupi/react-native-notify-kit/react-native/triggers#choosing-an-ios-schedule) and makes rolling schedules more reliable when they are replaced, cancelled or refreshed. Existing schedules stay rolling. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
+
 **10.11.0** adds Swift Package Manager support for iOS Notification Service Extensions and fixes issues with Expo prebuild, CocoaPods setup, badges and notification attachments. Existing nested bare extensions need a [manual Podfile migration](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#migrate-an-existing-bare-cocoapods-extension). [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
 
 **10.10.3** updates development and smoke-test dependencies and adds React Native and Expo compatibility screening and documentation. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)

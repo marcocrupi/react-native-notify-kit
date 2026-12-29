@@ -59,6 +59,8 @@ This fork fills the gap: it preserves all of Notifee's advanced features, migrat
 
 The native core (NotifeeCore) is compiled from source as part of the bridge module (since 9.2.0). The fork retains the original `@notifee/react-native` public API.
 
+**10.12.0** adds opt-in native repeating triggers on iOS with [`iosSchedulingMode: 'native'`](https://docs.page/marcocrupi/react-native-notify-kit/react-native/triggers#choosing-an-ios-schedule) and makes rolling schedules more reliable when they are replaced, cancelled or refreshed. Existing schedules stay rolling. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
+
 **10.11.0** adds Swift Package Manager support for iOS Notification Service Extensions and fixes issues with Expo prebuild, CocoaPods setup, badges and notification attachments. Existing nested bare extensions need a [manual Podfile migration](https://docs.page/marcocrupi/react-native-notify-kit/fcm-mode#migrate-an-existing-bare-cocoapods-extension). [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
 
 **10.10.3** updates development and smoke-test dependencies and adds React Native and Expo compatibility screening and documentation. [Release notes](https://docs.page/marcocrupi/react-native-notify-kit/react-native/release-notes)
@@ -613,7 +615,8 @@ This fork is a complete migration to React Native's **New Architecture**:
 - **Public API compatibility** — existing apps use the same APIs to create, retrieve, update, and cancel trigger notifications
 - **38 upstream bugs fixed** — see [Bugs Fixed from Upstream Notifee](#bugs-fixed-from-upstream-notifee) below
 - **Reliable trigger notifications** — AlarmManager is the default backend instead of WorkManager, with automatic fallback when exact alarm permission is not granted
-- **Custom repeat intervals for timestamp triggers** — `TimestampTrigger.repeatInterval` supports calendar-based recurrences such as every 2 days, every 2 weeks, or every 3 months from a selected start timestamp. On iOS, repeating timestamp triggers now use a bounded rolling schedule of one-shot local notifications instead of native repeating calendar triggers; this enables custom repeat intervals and start-date-respecting recurrence, but apps that relied on native iOS repeating triggers being scheduled indefinitely should review the iOS notes in the [Triggers guide](docs/react-native/triggers.mdx#custom-repeat-intervals).
+- **Custom repeat intervals for timestamp triggers** — `TimestampTrigger.repeatInterval` supports recurrences such as every 2 days, every 2 weeks, or every 3 months from a selected start date. On iOS, the default rolling schedule supports these intervals and deferred starts.
+- **Optional native repeats on iOS** — Set `iosSchedulingMode: 'native'` for an hourly, daily, or weekly reminder that starts at the next calendar match. iOS repeats one request in the original time zone without app top-ups. Existing schedules stay rolling. See [Choosing an iOS schedule](https://docs.page/marcocrupi/react-native-notify-kit/react-native/triggers#choosing-an-ios-schedule) for examples and restrictions.
 - **New API: `setNotificationConfig()`** — opt-out flag to prevent Notifee from intercepting iOS remote notification handlers (see [New APIs](#new-apis) below)
 - **Baseline Profile** — the library AAR ships a Baseline Profile that instructs ART to AOT-compile the foreground service notification hot path at install time, eliminating JIT penalty on first invocation
 

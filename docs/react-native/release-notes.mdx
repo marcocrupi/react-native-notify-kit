@@ -3,6 +3,23 @@ title: Releases
 description: react-native-notify-kit releases
 ---
 
+## [10.12.0] (2026-12-29)
+
+### Added
+
+- **iOS** — [`TimestampTrigger.iosSchedulingMode`](/react-native/triggers#choosing-an-ios-schedule) accepts `'rolling'` (the default) or `'native'`. Native schedules use one repeating calendar request in the original time zone for `HOURLY`, `DAILY`, or `WEEKLY` with an interval of 1. Scheduling fails if the next calendar match differs from the requested start at whole-second precision. Existing rolling schedules stay in place. [#106](https://github.com/marcocrupi/react-native-notify-kit/issues/106)
+
+### Fixed
+
+- **iOS** — Replacing a rolling series with a one-off notification using the same ID now removes the old pending occurrences and saved series. Later top-ups can no longer recreate the replaced series.
+- **iOS** — If a rolling rebalance fails, NotifyKit attempts to restore the previous requests and saved schedule, reports the original error, and logs any failed recovery. Trigger cancellation checks that targeted requests have left the pending list before removing their saved records.
+- **iOS** — Repeating timestamps with fractional milliseconds now fail instead of silently losing the requested repeat interval.
+
+### Changed
+
+- **iOS** — Rolling rebalances skip rebuilding requests and content for occurrences that remain pending. Explicit updates still refresh the series' content and attachments.
+- **iOS** — New one-off and native timestamp requests share capacity with active rolling schedules. Both reject IDs starting with the reserved `__notifee_rolling__` prefix.
+
 ## [10.11.0] (2026-12-15)
 
 ### Added
