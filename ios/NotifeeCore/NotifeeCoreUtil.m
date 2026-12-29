@@ -551,47 +551,94 @@ static BOOL NotifeeCoreIsRemoteURLString(id value) {
   return kNotifeeRollingTargetPerTrigger;
 }
 
-+ (NSMutableDictionary *)getRollingTimestampTriggers {
-  id storedRecords = [[NSUserDefaults standardUserDefaults]
-      objectForKey:kNotifeeRollingTimestampTriggersStorageKey];
-  NSDictionary *records = nil;
-
-  if ([storedRecords isKindOfClass:NSData.class]) {
-    NSError *error = nil;
-    id jsonObject = [NSJSONSerialization JSONObjectWithData:storedRecords options:0 error:&error];
-    if (error != nil || ![jsonObject isKindOfClass:NSDictionary.class]) {
-      return [NSMutableDictionary dictionary];
-    }
-    records = jsonObject;
-  } else if ([storedRecords isKindOfClass:NSDictionary.class]) {
-    records = storedRecords;
-  } else {
-    return [NSMutableDictionary dictionary];
++ (NSDictionary *)rollingRecordsFromStorageValue:(id)value {
+  if ([value isKindOfClass:NSData.class]) {
+    value = [NSJSONSerialization JSONObjectWithData:value options:0 error:nil];
   }
+  return [value isKindOfClass:NSDictionary.class] ? value : nil;
+}
 
-  return [self rollingSanitizedTimestampTriggerRecords:records defaultMissingCreatedAt:YES];
++ (NSMutableDictionary *)rollingTimestampTriggersWithSnapshot:(id *)snapshot {
+  id value = [[NSUserDefaults standardUserDefaults]
+      objectForKey:kNotifeeRollingTimestampTriggersStorageKey];
+  NSDictionary *records = value ? [self rollingRecordsFromStorageValue:value] : @{};
+  NSMutableDictionary *sanitized = [self rollingSanitizedTimestampTriggerRecords:records
+                                                         defaultMissingCreatedAt:YES];
+  if (snapshot != nil) {
+    // Rebalance must never overwrite unreadable or partially decoded records.
+    // Keep the original bytes (or legacy defaults dictionary) separate from the mutable plan.
+    if (!records || sanitized.count != records.count) return nil;
+    // Confirm the original value before using it for planning or rollback.
+    // Sanitization may have generated missing legacy fields such as createdAtMs.
+    if (![self rollingStorageMatchesValue:value]) return nil;
+    *snapshot = [value copy];
+  }
+  return sanitized;
+}
+
++ (NSMutableDictionary *)getRollingTimestampTriggers {
+  return [self rollingTimestampTriggersWithSnapshot:nil];
+}
+
++ (NSData *)rollingDataForSanitizedRecords:(NSDictionary *)records {
+  if (!records.count) return nil;
+  return [NSJSONSerialization dataWithJSONObject:records options:0 error:nil];
+}
+
++ (void)writeRollingStorageValue:(id)value {
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  if (value) {
+    [defaults setObject:value forKey:kNotifeeRollingTimestampTriggersStorageKey];
+  } else {
+    [defaults removeObjectForKey:kNotifeeRollingTimestampTriggersStorageKey];
+  }
 }
 
 + (void)setRollingTimestampTriggers:(NSDictionary *)records {
-  NSMutableDictionary *sanitizedRecords = [self rollingSanitizedTimestampTriggerRecords:records
-                                                                defaultMissingCreatedAt:YES];
-  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  NSDictionary *sanitized = [self rollingSanitizedTimestampTriggerRecords:records
+                                                  defaultMissingCreatedAt:YES];
+  [self writeRollingStorageValue:[self rollingDataForSanitizedRecords:sanitized]];
+}
 
-  if ([sanitizedRecords count] == 0) {
-    [defaults removeObjectForKey:kNotifeeRollingTimestampTriggersStorageKey];
-    return;
++ (BOOL)rollingStorageMatchesValue:(id)expected {
+  id actual = [[NSUserDefaults standardUserDefaults]
+      objectForKey:kNotifeeRollingTimestampTriggersStorageKey];
+  if (!expected || !actual) return expected == actual;
+  if ([actual isKindOfClass:NSData.class] && [actual isEqual:expected]) return YES;
+
+  // Compare decoded JSON independently of key order, retaining the distinction
+  // between booleans and numbers that NSDictionary equality would lose.
+  NSDictionary *left = [self rollingRecordsFromStorageValue:actual];
+  NSDictionary *right = [self rollingRecordsFromStorageValue:expected];
+  if (!left || !right) return NO;
+  if (![NSJSONSerialization isValidJSONObject:left] ||
+      ![NSJSONSerialization isValidJSONObject:right]) {
+    // A legacy defaults dictionary can contain non-JSON property list values.
+    return [actual isEqual:expected];
   }
+  return [[NSJSONSerialization dataWithJSONObject:left options:NSJSONWritingSortedKeys error:nil]
+      isEqual:[NSJSONSerialization dataWithJSONObject:right
+                                              options:NSJSONWritingSortedKeys
+                                                error:nil]];
+}
 
-  NSError *error = nil;
-  NSData *jsonData = [NSJSONSerialization dataWithJSONObject:sanitizedRecords
-                                                     options:0
-                                                       error:&error];
-  if (error != nil || jsonData == nil) {
-    [defaults removeObjectForKey:kNotifeeRollingTimestampTriggersStorageKey];
-    return;
++ (BOOL)persistRollingTimestampTriggers:(NSDictionary *)records previousSnapshot:(id)snapshot {
+  NSDictionary *sanitized = [self rollingSanitizedTimestampTriggerRecords:records
+                                                  defaultMissingCreatedAt:YES];
+  if (sanitized.count != records.count) return NO;
+  NSData *data = [self rollingDataForSanitizedRecords:sanitized];
+  if (records.count && !data) return NO;
+
+  [self writeRollingStorageValue:data];
+  if ([self rollingStorageMatchesValue:data]) return YES;
+
+  // A stale read can conceal a successful write. Restore even if the read
+  // looked like the previous state, then verify the compensation separately.
+  [self writeRollingStorageValue:snapshot];
+  if (![self rollingStorageMatchesValue:snapshot]) {
+    NSLog(@"NotifeeCore: Could not verify rolling storage rollback.");
   }
-
-  [defaults setObject:jsonData forKey:kNotifeeRollingTimestampTriggersStorageKey];
+  return NO;
 }
 
 + (void)upsertRollingTimestampTriggerRecord:(NSDictionary *)record publicId:(NSString *)publicId {
